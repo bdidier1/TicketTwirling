@@ -1,0 +1,694 @@
+@import url("https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap");
+
+/* ── Police globale : Manrope sur les éléments, PAS sur ::before/::after
+     (les polices d'icônes utilisent ::before pour afficher leurs glyphes) ── */
+* {
+  font-family: "Manrope", sans-serif !important;
+}
+
+/* Rétablir la police MDI pour les icônes Vuetify — élément ET ::before */
+.v-icon,
+.mdi,
+[class^="mdi-"],
+[class*=" mdi-"],
+.v-icon::before,
+.mdi::before,
+[class^="mdi-"]::before,
+[class*=" mdi-"]::before {
+  font-family: "Material Design Icons" !important;
+}
+
+/* Vuetify — fond et boutons */
+.v-application {
+  background: var(--bg) !important;
+}
+
+.v-btn {
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  font-weight: 700 !important;
+}
+
+/* ── Variables ───────────────────────────────────────────────────────────── */
+:root {
+  --bg: #ffffff;
+  --panel: #ffffff;
+  --ink: #000000;
+  --muted: #2e2e2e;
+  --action: #ffffff;
+  --action-dark: #000000;
+  --border: #d8d8d8;
+  --soft-shadow: 0 16px 40px rgba(0, 0, 0, 0.06);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  /* Empêche iOS d'agrandir le texte automatiquement en paysage. */
+  -webkit-text-size-adjust: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background: var(--bg);
+  line-height: 1.5;
+  /* Respecte l'encoche / la barre du bas des iPhone. */
+  padding: env(safe-area-inset-top) env(safe-area-inset-right)
+    env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+/* ── Layout ──────────────────────────────────────────────────────────────── */
+.layout {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  /* Empêche tout débordement horizontal de la page (mobile).
+     « clip » plutôt que « hidden » : masque le débordement SANS créer de
+     conteneur de défilement, ce qui casserait le position:sticky du panier. */
+  overflow-x: clip;
+  width: 100%;
+}
+
+/* ── Topbar ──────────────────────────────────────────────────────────────── */
+.topbar {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  gap: 1.25rem;
+  padding: 0.85rem 2rem;
+  border-bottom: 1px solid var(--border);
+  background: #ffffff;
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.brand-left {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  flex-shrink: 0;
+}
+
+.brand-logo {
+  width: 48px;
+  height: 48px;
+  object-fit: cover;
+  border-radius: 4px;
+}
+
+.topbar h1 {
+  margin: 0;
+  font-size: 1.2rem;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+}
+
+.brand-subtitle {
+  margin: 0.1rem 0 0;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.main-nav {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex: 1;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.main-nav::-webkit-scrollbar {
+  display: none;
+}
+
+.main-nav a {
+  color: var(--ink);
+  text-decoration: none;
+  font-weight: 700;
+  font-size: 0.9rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: 6px;
+  white-space: nowrap;
+  border: 1px solid transparent;
+  transition: background 0.15s, border-color 0.15s;
+}
+
+.main-nav a:hover {
+  background: #f4f4f4;
+}
+
+.main-nav a.router-link-active {
+  background: #f0f0f0;
+  border-color: #ccc;
+}
+
+.nav-caisse-link {
+  position: relative;
+}
+
+.nav-settings-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+/* Bouton sélecteur d'événement : pousse le groupe (event/paramètres/logout) à droite */
+.nav-event-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+  min-height: unset;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  background: #f4f4f4;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  max-width: 240px;
+}
+
+.nav-event-name {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 150px;
+}
+
+.nav-logout-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-height: unset;
+  padding: 0.45rem 0.7rem;
+  font-size: 0.85rem;
+  font-weight: 700;
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+}
+
+.nav-logout-label {
+  max-width: 100px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cart-badge {
+  position: absolute;
+  top: -0.25rem;
+  right: -0.25rem;
+  min-width: 1.15rem;
+  height: 1.15rem;
+  border-radius: 999px;
+  border: 1.5px solid #000;
+  background: #fff;
+  color: #000;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+/* ── Contenu principal ───────────────────────────────────────────────────── */
+main {
+  padding: 1.5rem 2rem 3rem;
+  max-width: 1400px;
+  margin: 0 auto;
+  width: 100%;
+  /* « clip » et non « hidden » : sinon <main> devient un conteneur de
+     défilement et le panier sticky ne suivrait pas le scroll. */
+  overflow-x: clip;
+}
+
+/* Aucun média (image, iframe, vidéo) ne dépasse son conteneur. */
+img,
+iframe,
+svg,
+video {
+  max-width: 100%;
+}
+
+/* ── Panels / cartes ─────────────────────────────────────────────────────── */
+.panel {
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1.25rem 1.3rem;
+  box-shadow: var(--soft-shadow);
+}
+
+.panel h2,
+.panel h3 {
+  margin-top: 0;
+}
+
+/* ── Grilles ─────────────────────────────────────────────────────────────── */
+.grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 1.5rem;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 1.5rem;
+}
+
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(130px, 1fr));
+  gap: 1rem;
+}
+
+.kpi-card {
+  background: #ffffff;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 0.9rem;
+}
+
+.kpi-card p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+
+.kpi-card strong {
+  display: block;
+  font-size: 1.3rem;
+  margin-top: 0.35rem;
+}
+
+/* ── Boutons ─────────────────────────────────────────────────────────────── */
+button {
+  border: 1px solid var(--action-dark);
+  background: var(--action);
+  color: #000000;
+  border-radius: 6px;
+  padding: 0.55rem 0.9rem;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 0.9rem;
+  min-height: 38px;
+  transition: background-color 0.15s ease, transform 0.1s ease;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+button.secondary {
+  background: #ffffff;
+  color: var(--action-dark);
+}
+
+button:hover:not(:disabled) {
+  background: #f4f4f4;
+}
+
+.btn-warning {
+  background: #f7c948;
+  border-color: #c89500;
+  color: #000000;
+}
+.btn-warning:hover:not(:disabled) {
+  background: #f1bc2f;
+}
+
+.btn-danger {
+  background: #d93636;
+  border-color: #9f1717;
+  color: #ffffff;
+}
+.btn-danger:hover:not(:disabled) {
+  background: #c32727;
+}
+
+.btn-success {
+  background: #2f9e44;
+  border-color: #1d6f2c;
+  color: #ffffff;
+}
+.btn-success:hover:not(:disabled) {
+  background: #25873a;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* ── Inputs ──────────────────────────────────────────────────────────────── */
+input,
+select,
+textarea {
+  width: 100%;
+  border: 1px solid #b7b7b7;
+  border-radius: 6px;
+  padding: 0.6rem 0.75rem;
+  color: var(--ink);
+  background: #ffffff;
+  font-size: 0.95rem;
+  min-height: 40px;
+}
+
+/* Sur mobile, des champs à 16px évitent le zoom automatique d'iOS au focus. */
+@media (max-width: 768px) {
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+    min-height: 46px;
+  }
+}
+
+input:focus,
+select:focus {
+  outline: 2px solid #000000;
+  outline-offset: 1px;
+}
+
+label {
+  display: block;
+  margin-bottom: 0.3rem;
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+
+/* ── Tableaux ────────────────────────────────────────────────────────────── */
+.table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+table {
+  width: 100%;
+  border-collapse: collapse;
+  min-width: 480px;
+}
+
+th,
+td {
+  border-bottom: 1px solid var(--border);
+  text-align: left;
+  padding: 0.65rem 0.72rem;
+  font-size: 0.9rem;
+  white-space: nowrap;
+}
+
+th {
+  font-size: 0.82rem;
+  color: #555;
+  font-weight: 700;
+}
+
+/* ── Utilitaires ─────────────────────────────────────────────────────────── */
+small.error {
+  color: #b00020;
+}
+
+.top-actions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1.2rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.danger-banner {
+  border: 2px solid #b00020;
+  background: #fff0f1;
+  color: #8e0018;
+  font-weight: 700;
+  font-size: 1rem;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* ── Ticket thermique ────────────────────────────────────────────────────── */
+.ticket-print {
+  width: 80mm;
+  margin: 0 auto;
+  color: #111;
+}
+
+.ticket-print .ticket-header { text-align: center; }
+.ticket-print .ticket-logo { width: 52px; height: 52px; border-radius: 4px; object-fit: cover; }
+.ticket-print .ticket-title { font-size: 1.1rem; margin: 0.2rem 0; }
+.ticket-print .ticket-item-name { font-weight: 700; font-size: 1.05rem; text-align: center; }
+.ticket-print .separator { border-top: 1px dashed #888; margin: 0.45rem 0; }
+
+@media print {
+  @page { size: 80mm auto; margin: 2mm; }
+}
+
+/* ── Burger menu (caché sur desktop) ─────────────────────────────────────── */
+.burger-btn {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #f4f4f4;
+  cursor: pointer;
+  min-height: unset;
+  flex-shrink: 0;
+}
+
+.nav-overlay {
+  display: none;
+}
+
+/* ── Tableaux → cartes sur mobile (class table-card) ─────────────────────── */
+/* Sur mobile, les <thead> disparaissent et chaque <tr> devient une carte.
+   Chaque <td> affiche son libellé via l'attribut data-label. */
+
+/* ── Responsive tablette (≤ 1024px) ─────────────────────────────────────── */
+@media (max-width: 1024px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+}
+
+/* ── Responsive mobile large (≤ 768px) — menu burger actif ──────────────── */
+@media (max-width: 768px) {
+  /* Topbar : brand à gauche, burger à droite */
+  .topbar {
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    padding: 0.75rem 1rem;
+  }
+
+  .brand-left {
+    flex: 1;
+  }
+
+  .topbar h1 {
+    font-size: 1rem;
+  }
+
+  .brand-logo {
+    width: 38px;
+    height: 38px;
+  }
+
+  /* Burger visible */
+  .burger-btn {
+    display: flex;
+  }
+
+  /* Nav cachée par défaut, plein écran en dropdown quand ouverte */
+  .main-nav {
+    display: none;
+    width: 100%;
+    flex-direction: column;
+    gap: 0.15rem;
+    border-top: 1px solid var(--border);
+    padding-top: 0.5rem;
+    overflow-x: visible;
+    order: 10;
+  }
+
+  .main-nav.nav-open {
+    display: flex;
+  }
+
+  .main-nav a {
+    display: flex;
+    align-items: center;
+    gap: 0.4rem;
+    font-size: 1rem;
+    font-weight: 700;
+    padding: 0.85rem 1rem;
+    border-radius: 8px;
+    white-space: normal;
+    border: none;
+  }
+
+  .main-nav a.router-link-active {
+    background: #f0f0f0;
+    border-color: transparent;
+  }
+
+  .nav-settings-link {
+    margin-left: 0;
+  }
+
+  /* Sélecteur d'événement et déconnexion : pleine largeur en menu mobile */
+  .nav-event-btn,
+  .nav-logout-btn {
+    width: 100%;
+    margin-left: 0;
+    max-width: unset;
+    justify-content: flex-start;
+    font-size: 1rem;
+    padding: 0.85rem 1rem;
+  }
+
+  .nav-event-name,
+  .nav-logout-label {
+    max-width: unset;
+  }
+
+  /* Overlay sombre sous le menu */
+  .nav-overlay {
+    display: block;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.25);
+    z-index: 19;
+  }
+
+  .topbar {
+    z-index: 20;
+  }
+
+  main {
+    padding: 1rem 0.85rem 2.5rem;
+  }
+
+  .grid-2 {
+    grid-template-columns: 1fr;
+  }
+
+  .panel {
+    padding: 1rem;
+  }
+}
+
+/* ── Tables → cartes sur mobile (≤ 640px) ───────────────────────────────── */
+@media (max-width: 640px) {
+  /* Supprimer le scroll horizontal, laisser les cartes prendre toute la largeur */
+  .table-scroll {
+    overflow-x: visible;
+  }
+
+  .table-card {
+    min-width: unset !important;
+    width: 100%;
+  }
+
+  .table-card thead {
+    display: none;
+  }
+
+  /* Chaque ligne → une carte */
+  .table-card,
+  .table-card tbody {
+    display: block;
+    width: 100%;
+  }
+
+  .table-card tr {
+    display: block;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    margin-bottom: 0.8rem;
+    padding: 0.65rem 0.85rem;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.05);
+    background: #fff;
+  }
+
+  .table-card td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    border-bottom: 1px solid #f0f0f0;
+    padding: 0.5rem 0;
+    font-size: 0.92rem;
+    white-space: normal;
+    min-height: 38px;
+  }
+
+  .table-card td:last-child {
+    border-bottom: none;
+    padding-top: 0.6rem;
+    justify-content: flex-end;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+  }
+
+  /* Libellé de colonne via data-label */
+  .table-card td[data-label]::before {
+    content: attr(data-label);
+    font-weight: 700;
+    font-size: 0.78rem;
+    color: #666;
+    flex-shrink: 0;
+    margin-right: 0.5rem;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+  }
+
+  /* Boutons dans les cellules : plus grands pour le toucher */
+  .table-card td button {
+    min-height: 40px;
+    padding: 0.5rem 0.8rem;
+    font-size: 0.88rem;
+  }
+}
+
+/* ── Responsive mobile petit (≤ 480px) ──────────────────────────────────── */
+@media (max-width: 480px) {
+  .brand-subtitle {
+    display: none;
+  }
+
+  .kpi-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 0.6rem;
+  }
+
+  .kpi-card strong {
+    font-size: 1.1rem;
+  }
+
+  main {
+    padding: 0.75rem 0.65rem 2rem;
+  }
+
+  .top-actions {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  button {
+    font-size: 0.88rem;
+    padding: 0.55rem 0.85rem;
+  }
+}

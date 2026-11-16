@@ -1,0 +1,8 @@
+node_modules
+.venv
+.dist
+__pycache__
+.env
+.jwt_secret
+pos.db
+.claude
