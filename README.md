@@ -1,21 +1,31 @@
-# Twirling Club Belfortain - POS Web
+# Caisse du Twirling Club Belfortain
 
-Application web de point de vente simple, securisee et documentee.
+Une caisse enregistreuse web pour les événements du **Twirling Club Belfortain** (galas, compétitions) : on vend les produits de la buvette, le ticket sort sur une imprimante thermique et les ventes alimentent un tableau de bord.
 
-## Fonctionnalites incluses
+L'application tourne en local sur un PC, sans Internet, et s'utilise aussi depuis un téléphone connecté au même Wi-Fi (ouverture par QR code).
 
-- Gestion des produits (CRUD)
-- Gestion des produits avec image, tri du plus vendu au moins vendu, et page statistiques produit
-- Interface de caisse (panier + validation commande)
-- Mise a jour de stock a la validation
-- Commandes passees (historique, horodatage, reimpression)
-- Tableau de bord complet (CA, commandes, ticket moyen, ventes par heure, ventes par produit)
-- Impression ticket format thermique 80mm avec logo du club
+## Fonctionnalités
 
-## 1) Demarrage backend
+- **Caisse** : panier, validation de la commande, stock mis à jour automatiquement
+- **Ticket** au format thermique 80 mm, avec le logo et le texte de l'événement, aperçu avant impression et réimpression
+- **Événements** : chaque gala a ses propres produits, stocks, ventes et statistiques
+- **Produits** : ajout, modification, suppression, image, tri du plus vendu au moins vendu
+- **Tableau de bord** : chiffre d'affaires, nombre de commandes, ticket moyen, ventes par heure et par produit
+- **Comptes** : chaque administrateur gère sa boutique et ses caissiers ; journal des impressions (qui a imprimé quoi, à quelle heure)
+
+## Lancer l'application
+
+### Sous Windows (le plus simple)
+
+Double-cliquez sur **`Lancer-POS.bat`**, puis acceptez l'autorisation du pare-feu la première fois. Le navigateur s'ouvre sur http://localhost:8000. À la première connexion, cliquez sur **« Créer un compte admin »**.
+
+Le guide pas à pas est dans [GUIDE-LANCEMENT.md](GUIDE-LANCEMENT.md).
+
+### En mode développement
+
+Serveur (depuis `backend/`) :
 
 ```powershell
-cd backend
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -23,44 +33,29 @@ Copy-Item .env.example .env
 uvicorn app.main:app --reload --port 8000
 ```
 
-## 2) Demarrage frontend
+Interface (depuis `frontend/`) :
 
 ```powershell
-cd frontend
 npm install
 Copy-Item .env.example .env
 npm run dev
 ```
 
-## 3) URLs utiles
+L'interface est alors sur http://localhost:5173 et la documentation de l'API sur http://localhost:8000/docs.
 
-- Frontend: http://localhost:5173
-- Commandes passees: http://localhost:5173/orders
-- API docs: http://localhost:8000/docs
-- Health: http://localhost:8000/health
+## Sécurité
 
-## Variables importantes
+- Mots de passe hachés (PBKDF2), connexion par jeton signé, chaque boutique ne voit que ses données
+- Données reçues validées avec Pydantic, base interrogée via l'ORM SQLAlchemy (aucune requête SQL écrite à la main)
+- CORS limité à l'interface
+- Les anciens tickets gardent le prix du jour de la vente, même si le prix du produit change ensuite
 
-Backend `.env`:
+## Technologies
 
-- `DATABASE_URL`: SQLite ou PostgreSQL
-- `FRONTEND_ORIGIN`: origine autorisee (CORS)
-- `API_KEY`: cle API des routes protegees
+- **Serveur** : Python, FastAPI, SQLAlchemy, Pydantic, SQLite ou PostgreSQL
+- **Interface** : Vue 3, Vuetify, Pinia, Vue Router, Chart.js, Vite
 
-Frontend `.env`:
+## Documentation
 
-- `VITE_API_BASE_URL`: ex `http://localhost:8000/api`
-- `VITE_API_KEY`: meme valeur que `API_KEY` backend
-
-## Notes securite
-
-- Validation stricte des payloads avec Pydantic
-- SQL via ORM SQLAlchemy (pas de SQL brut)
-- CORS restreint
-- Cle API pour ecritures (prototype)
-- Les montants historiques sont calcules depuis `sale_items.unit_price` / `line_total`, donc un changement de prix produit n'altere pas les anciens tickets
-
-Voir aussi:
-
-- `docs/architecture.md`
-- `docs/printer-integration.md`
+- [GUIDE-LANCEMENT.md](GUIDE-LANCEMENT.md) : démarrer l'application, sur PC et sur téléphone
+- [DOCUMENTATION.md](DOCUMENTATION.md) : chaque fonctionnalité expliquée simplement, jusqu'au chemin complet d'une vente
