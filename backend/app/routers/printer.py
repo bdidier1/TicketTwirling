@@ -108,7 +108,7 @@ def print_test(
     except Exception as exc:
         _log_print(db, current, "test", "error", printer_name=payload.printer_name, detail=str(exc))
         raise HTTPException(status_code=500, detail=f"Erreur d'impression : {exc}")
-    queued = win_print.queue_count(payload.printer_name)
+    queued = win_print.wait_queue_empty(payload.printer_name) if ok else win_print.queue_count(payload.printer_name)
     status_label = "error" if not ok else ("queued" if queued > 0 else "printed")
     _log_print(db, current, "test", status_label, printer_name=payload.printer_name)
     if not ok:
@@ -180,7 +180,7 @@ def print_sale(
         sale.printed_at = datetime.utcnow()
         db.commit()
 
-    queued = win_print.queue_count(payload.printer_name)
+    queued = win_print.wait_queue_empty(payload.printer_name)
     status_label = "queued" if queued > 0 else "printed"
     _log_print(db, current, action, status_label, sale_id=sale.id, event_id=sale.event_id,
                mode=payload.mode, printer_name=payload.printer_name)
