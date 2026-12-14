@@ -1,19 +1,17 @@
 import { createApp } from "vue";
 import { createPinia } from "pinia";
 import { createVuetify } from "vuetify";
-import * as components from "vuetify/components";
-import * as directives from "vuetify/directives";
+// Les composants Vuetify sont importés à la demande (vite-plugin-vuetify) :
+// seuls ceux réellement utilisés sont inclus dans l'interface construite.
 import "vuetify/styles";
-import "@mdi/font/css/materialdesignicons.css";
 
+import { icons } from "./plugins/icons";
 import App from "./App.vue";
 import router from "./router";
 import "./style.css";
 
 const vuetify = createVuetify({
-  components,
-  directives,
-  icons: { defaultSet: "mdi" },
+  icons,
   theme: {
     defaultTheme: "light",
     themes: {

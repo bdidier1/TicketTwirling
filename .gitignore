@@ -1,8 +1,22 @@
 node_modules
 .venv
-.dist
+dist/
+frontend/dist/
 __pycache__
 .env
 .jwt_secret
 pos.db
 .claude
+# Compilation Rust (TicketTwirling.exe est copie a la racine par Construire.bat)
+backend/target/
+# L'exe se distribue par les Releases GitHub (Publier.bat), pas dans le code
+/TicketTwirling.exe
+# Ancienne version gardée le temps de fermer l'application
+TicketTwirling.ancien.exe
+# Copies de securite des donnees (faites par l'application)
+backend/sauvegardes/
+
+# Réglages propres à chaque PC (mode de caisse, imprimante, clé de saisie vocale)
+caisse.json
+imprimante-caisse.json
+cle-gemini.txt

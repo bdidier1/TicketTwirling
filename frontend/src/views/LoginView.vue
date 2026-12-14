@@ -30,7 +30,7 @@
             autocapitalize="none"
             autocorrect="off"
             spellcheck="false"
-            placeholder="••••••••"
+            placeholder="Votre mot de passe"
           />
           <button type="button" class="pass-toggle" :aria-label="showPassword ? 'Masquer' : 'Afficher'" @click="showPassword = !showPassword">
             <v-icon size="20">{{ showPassword ? 'mdi-eye-off' : 'mdi-eye' }}</v-icon>
@@ -73,6 +73,14 @@ const showPassword = ref(false);
 
 async function submit() {
   error.value = "";
+  if (!username.value.trim()) {
+    error.value = "Saisissez votre pseudo.";
+    return;
+  }
+  if (!password.value.trim()) {
+    error.value = "Saisissez votre mot de passe.";
+    return;
+  }
   busy.value = true;
   try {
     // On nettoie les espaces parasites souvent ajoutés par les claviers mobiles.

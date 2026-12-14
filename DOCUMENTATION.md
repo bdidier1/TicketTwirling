@@ -13,7 +13,7 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
   - **Caissier** (créé par un admin) : accède aux **événements de la boutique de son admin**, encaisse et imprime. Il **ne peut pas** gérer de comptes.
 - **Mot de passe** : chacun (admin ou caissier) peut changer le sien dans **Paramètres → Mon compte**.
 - **Sécurité** : mots de passe **hachés** (PBKDF2, jamais lisibles), **pseudos uniques** (impossible d'en réutiliser un, même avec une autre casse), connexion par **jeton** signé. Chaque boutique ne voit que ses propres données.
-- **Techno** : Python (bibliothèque standard, sans dépendance externe).
+- **Techno** : serveur Rust (hachage PBKDF2-SHA256, jetons signés HMAC-SHA256).
 
 ## 1bis. Journal des impressions (admin)
 
@@ -37,7 +37,7 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
   - Le **panier est propre à chaque événement** (changer d'événement ne mélange pas les produits).
   - S'il y a **plusieurs articles**, on choisit : **1 ticket pour tout**, ou **1 ticket par article** (par défaut). « Par article » sort **1 ticket par unité** (2 cafés = 2 tickets).
   - À la validation : le stock baisse, la vente est enregistrée, le ticket part à l'imprimante.
-- **Techno** : Vue.js (écran) + FastAPI (enregistrement) + SQLite (stockage).
+- **Techno** : Vue.js (écran) + serveur Rust (enregistrement) + SQLite (stockage).
 
 ---
 
@@ -46,19 +46,19 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
 - **Quoi** : le ticket sort **tout seul**, sans fenêtre « Imprimer ».
 - **Comment** :
   1. Le serveur fabrique le ticket en **ESC/POS** (le « langage » des imprimantes de caisse) : logo en image, nom du produit en gros, prix, date, et **coupe automatique** du papier.
-  2. Il l'envoie **directement** à l'imprimante choisie via un petit script **PowerShell** (`scripts/send_raw.ps1`).
+  2. Il l'envoie **directement** à l'imprimante choisie, par le spouleur d'impression de Windows (en « RAW »).
   3. Il vérifie ensuite la file d'attente et renvoie le statut : **Confirmé**, **En attente**, ou **Erreur**.
 - **Pourquoi comme ça** : le navigateur affiche toujours une fenêtre « Imprimer ». En passant par le serveur, on l'évite → impression **100 % automatique**.
-- **Le logo** : l'image de l'événement est convertie en points noirs/blancs (avec **Pillow**) pour être imprimable.
-- **Repli** : si aucune imprimante n'est choisie, on imprime via le navigateur (avec aperçu).
+- **Le logo** : l'image de l'événement est convertie en points noirs/blancs par le serveur pour être imprimable (formats PNG, JPG, GIF, WEBP).
+- **Repli** : si aucune imprimante n'est choisie, on imprime avec la fenêtre « Imprimer » de Windows (avec aperçu).
 
 ---
 
 ## 5. Choix de l'imprimante
 
 - **Quoi** : un menu déroulant montre les **vraies imprimantes branchées** au PC.
-- **Comment** : le serveur demande à Windows la liste des imprimantes (commande `Get-CimInstance Win32_Printer`). On choisit la sienne dans **Paramètres → Configuration**.
-- **Techno** : PowerShell côté serveur, menu déroulant côté interface.
+- **Comment** : le serveur demande à Windows la liste des imprimantes installées. On choisit la sienne dans **Paramètres → Configuration**.
+- **Techno** : API d'impression Windows côté serveur, menu déroulant côté interface.
 
 ---
 
@@ -74,7 +74,7 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
 
 - **Quoi** : la liste de toutes les ventes de l'événement, avec filtres (n°, date, articles, total) et suppression.
 - **Réimpression** : on clique « Réimprimer » → une **popup** s'ouvre, on **choisit** quel ticket (tous, récapitulatif, ou un article précis), on **voit l'aperçu**, et on clique **Imprimer**.
-- **Techno** : FastAPI (lecture des ventes) + impression serveur (mêmes outils qu'au point 4).
+- **Techno** : serveur Rust (lecture des ventes) + impression serveur (mêmes outils qu'au point 4).
 
 ---
 
@@ -82,7 +82,7 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
 
 - **Quoi** : chiffre d'affaires, nombre de commandes, ticket moyen, ventes par jour/heure, produits les plus vendus — **pour l'événement choisi**.
 - **Comment** : le serveur calcule les totaux à partir des ventes en base et l'interface les affiche en graphiques.
-- **Techno** : FastAPI (calculs) + Vue.js/graphiques (affichage).
+- **Techno** : serveur Rust (calculs) + Vue.js/graphiques (affichage).
 
 ---
 
@@ -94,7 +94,7 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
   - `products` (produits, liés à un événement),
   - `sales` + `sale_items` (les ventes et leur détail).
 - **Sauvegarde** : il suffit de **copier le fichier `pos.db`** pour tout sauvegarder.
-- **Techno** : SQLite via SQLAlchemy (Python).
+- **Techno** : SQLite, intégré au serveur (aucune installation).
 
 ---
 
@@ -103,8 +103,8 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
 ```
 Vous cliquez « Valider »
    → l'interface (Vue.js) envoie la commande au serveur
-   → le serveur (FastAPI) enregistre la vente (SQLite) et baisse le stock
+   → le serveur (Rust) enregistre la vente (SQLite) et baisse le stock
    → le serveur fabrique le ticket (ESC/POS) avec le logo
-   → PowerShell l'envoie à l'imprimante → le ticket sort et se coupe
+   → le spouleur Windows l'envoie à l'imprimante → le ticket sort et se coupe
    → l'écran affiche « Confirmé »
 ```

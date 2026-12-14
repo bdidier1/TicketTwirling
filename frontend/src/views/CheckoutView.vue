@@ -31,6 +31,10 @@
     <v-icon color="error" size="20">mdi-alert-circle</v-icon>
     {{ stockError }}
   </div>
+  <div v-if="voiceNotice" class="voice-notice">
+    <v-icon color="success" size="20">mdi-check-circle</v-icon>
+    {{ voiceNotice }}
+  </div>
 
   <!-- ── Grille principale : produits + panier ───────────────────────────── -->
   <div class="grid-2">
@@ -42,10 +46,23 @@
           <v-icon size="22">mdi-package-variant</v-icon>
           Produits disponibles
         </h2>
-        <button class="btn-success" style="display:flex;align-items:center;gap:0.4rem" @click="openNewProduct">
-          <v-icon size="16">mdi-plus</v-icon>
-          Nouveau produit
-        </button>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <button
+            v-if="canVoice"
+            class="secondary voice-btn"
+            :disabled="!eventStore.currentEventId"
+            title="Dictez vos produits (nom, prix, stock) : aperçu avant d'ajouter"
+            @click="voiceProductsOpen = true"
+          >
+            <v-icon size="16">mdi-microphone</v-icon>
+            Ajouter en vocal
+            <span class="beta-badge">bêta</span>
+          </button>
+          <button class="btn-success" style="display:flex;align-items:center;gap:0.4rem" @click="openNewProduct">
+            <v-icon size="16">mdi-plus</v-icon>
+            Nouveau produit
+          </button>
+        </div>
       </div>
 
       <!-- Barre de recherche -->
@@ -138,10 +155,27 @@
         :busy="busy"
         @remove="store.removeLine"
         @change-qty="onChangeQty"
+        :voice="canVoice && !!eventStore.currentEventId"
         @checkout="checkout"
+        @voice="voiceCartOpen = true"
       />
     </div>
   </div>
+
+  <!-- ── Saisie vocale (bêta) ────────────────────────────────────────────── -->
+  <VoiceProductsDialog
+    v-model="voiceProductsOpen"
+    :event-id="eventStore.currentEventId"
+    :products="products"
+    @done="onVoiceProductsDone"
+  />
+  <VoiceCartDialog
+    v-model="voiceCartOpen"
+    :event-id="eventStore.currentEventId"
+    :products="products.filter((p) => p.is_active !== false)"
+    :in-cart="(id) => requestedQtyFor(id)"
+    @add="onVoiceCartAdd"
+  />
 
   <!-- ── Commande validée ────────────────────────────────────────────────── -->
   <section v-if="lastSaleId" class="panel" style="margin-top: 1rem; border-left: 4px solid #2f9e44">
@@ -312,6 +346,9 @@ import { RouterLink } from "vue-router";
 import CartPanel from "../components/CartPanel.vue";
 import ProductForm from "../components/ProductForm.vue";
 import TicketPreview from "../components/TicketPreview.vue";
+import VoiceProductsDialog from "../components/VoiceProductsDialog.vue";
+import VoiceCartDialog from "../components/VoiceCartDialog.vue";
+import { voiceSupported } from "../utils/voiceRecorder";
 import { productsApi } from "../api/products";
 import { salesApi } from "../api/sales";
 import { printerApi } from "../api/printer";
@@ -456,6 +493,36 @@ function tryAdd(product, free) {
   if (product.has_deposit && wasAbsent) {
     depositProductName.value = product.name;
     depositDialog.value = true;
+  }
+}
+
+/* ─── Saisie vocale (bêta) ──────────────────────────────────────────────── */
+// Le micro n'est disponible que dans la fenêtre de l'appli ou en https
+// (pas sur un téléphone connecté en http).
+const canVoice = window.isSecureContext && voiceSupported();
+const voiceProductsOpen = ref(false);
+const voiceCartOpen = ref(false);
+
+async function onVoiceProductsDone({ added, updated, noPrice = [] }) {
+  await loadProducts();
+  const parts = [];
+  if (added) parts.push(`${added} produit(s) ajouté(s)`);
+  if (updated) parts.push(`${updated} mis à jour`);
+  let text = parts.join(", ") + ".";
+  if (noPrice.length) text += ` Sans prix (0 €, à compléter) : ${noPrice.join(", ")}.`;
+  voiceNotice.value = text;
+  setTimeout(() => { voiceNotice.value = ""; }, noPrice.length ? 9000 : 4000);
+}
+const voiceNotice = ref("");
+
+// Lignes validées dans l'aperçu : même chemin qu'un clic (stock, consigne).
+function onVoiceCartAdd(lines) {
+  for (const { product, quantity, free } of lines) {
+    const fresh = productMap.value[product.id] || product;
+    for (let i = 0; i < quantity; i++) {
+      tryAdd(fresh, free);
+      if (stockError.value) return;
+    }
   }
 }
 

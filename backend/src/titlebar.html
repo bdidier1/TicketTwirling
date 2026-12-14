@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="fr" class="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<style>
+  /* Barre de titre à l'image de celle de Windows 11, avec le bouton « Mettre à jour ». */
+  :root { --bg:#f3f3f3; --fg:#1a1a1a; --dim:#8a8a8a; --hover:rgba(0,0,0,.06); --press:rgba(0,0,0,.1);
+          --btn-bd:rgba(0,0,0,.14); --accent:#0067c0; --accent-fg:#fff; }
+  html.dark { --bg:#202020; --fg:#ffffff; --dim:#8b8b8b; --hover:rgba(255,255,255,.08); --press:rgba(255,255,255,.05);
+              --btn-bd:rgba(255,255,255,.16); --accent:#4cc2ff; --accent-fg:#000; }
+  * { box-sizing:border-box; margin:0; }
+  html, body { height:100%; overflow:hidden; background:var(--bg); color:var(--fg);
+               font:12px "Segoe UI Variable Text","Segoe UI",sans-serif; user-select:none; cursor:default; }
+  body { display:flex; align-items:stretch; }
+  body.inactive .title, body.inactive .cap { color:var(--dim); }
+  #drag { flex:1; display:flex; align-items:center; gap:10px; padding-left:12px; min-width:0; }
+  #drag img { width:16px; height:16px; flex:none; pointer-events:none; }
+  .title { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; pointer-events:none; }
+  #caisse { align-self:center; margin-right:6px; height:24px; padding:0 10px; display:flex; align-items:center; gap:6px;
+            border:1px solid transparent; border-radius:4px; background:transparent; color:var(--fg);
+            font:inherit; white-space:nowrap; }
+  #caisse:hover { background:var(--hover); border-color:var(--btn-bd); }
+  #caisse .dot { width:8px; height:8px; border-radius:50%; background:#2e9e48; flex:none; }
+  #caisse.off .dot { background:#d13438; }
+  #caisse.off { color:#d13438; }
+  #update { align-self:center; margin-right:8px; height:24px; padding:0 10px; display:flex; align-items:center; gap:6px;
+            border:1px solid var(--btn-bd); border-radius:4px; background:transparent; color:var(--fg);
+            font:inherit; white-space:nowrap; }
+  #update:hover:not(:disabled) { background:var(--hover); }
+  #update:active:not(:disabled) { background:var(--press); }
+  #update:disabled { opacity:.75; }
+  #update.available { background:var(--accent); color:var(--accent-fg); border-color:var(--accent); }
+  #update.available:hover { filter:brightness(1.08); }
+  #update .ico { font:10px "Segoe Fluent Icons","Segoe MDL2 Assets"; }
+  .cap { width:46px; border:0; background:transparent; color:var(--fg); display:flex; align-items:center;
+         justify-content:center; font:10px "Segoe Fluent Icons","Segoe MDL2 Assets"; }
+  .cap:hover { background:var(--hover); }
+  .cap:active { background:var(--press); }
+  #close:hover { background:#c42b1c; color:#fff; }
+  #close:active { background:#c83c31; color:#fff; }
+  /* Bord haut : redimensionner la fenêtre (quand elle n'est pas agrandie). */
+  .edge { position:fixed; top:0; height:4px; z-index:2; }
+  #edge-n { left:6px; right:6px; cursor:ns-resize; }
+  #edge-nw { left:0; width:6px; cursor:nwse-resize; }
+  #edge-ne { right:0; width:6px; cursor:nesw-resize; }
+  body.maximized .edge { display:none; }
+</style>
+</head>
+<body>
+  <div class="edge" id="edge-nw"></div><div class="edge" id="edge-n"></div><div class="edge" id="edge-ne"></div>
+  <div id="drag"><img src="{{LOGO}}" alt=""><span class="title">{{TITLE}}</span></div>
+  <button id="caisse" title="Caisse principale ou secondaire (deux caisses, une seule base)"><span class="dot"></span><span id="caisse-label">Caisse principale</span></button>
+  <button id="update" title="Installer la dernière version de TicketTwirling (vos données sont conservées)"><span class="ico">&#xE72C;</span><span id="label">Mettre à jour</span></button>
+  <button class="cap" id="min" title="Réduire">&#xE921;</button>
+  <button class="cap" id="max" title="Agrandir">&#xE922;</button>
+  <button class="cap" id="close" title="Fermer">&#xE8BB;</button>
+<script>
+  const send = (m) => window.ipc.postMessage(m);
+  const drag = document.getElementById("drag");
+  drag.addEventListener("mousedown", (e) => {
+    if (e.button !== 0) return;
+    send(e.detail === 2 ? "toggle-max" : "drag");
+  });
+  for (const [id, msg] of [["edge-n", "resize-n"], ["edge-nw", "resize-nw"], ["edge-ne", "resize-ne"]])
+    document.getElementById(id).addEventListener("mousedown", (e) => { if (e.button === 0) send(msg); });
+  document.getElementById("min").onclick = () => send("minimize");
+  document.getElementById("max").onclick = () => send("toggle-max");
+  document.getElementById("close").onclick = () => send("close");
+  document.getElementById("update").onclick = () => send("update");
+  document.getElementById("caisse").onclick = () => send("caisse");
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // Appelé par l'application.
+  window.tt = {
+    maximized(on) {
+      document.body.classList.toggle("maximized", on);
+      const b = document.getElementById("max");
+      b.innerHTML = on ? "&#xE923;" : "&#xE922;";
+      b.title = on ? "Niveau inférieur" : "Agrandir";
+    },
+    active(on) { document.body.classList.toggle("inactive", !on); },
+    caisse(label, off, tip) {
+      const b = document.getElementById("caisse");
+      document.getElementById("caisse-label").textContent = label;
+      b.classList.toggle("off", !!off);
+      b.title = tip;
+    },
+    update(label, busy, available, tip) {
+      const b = document.getElementById("update");
+      document.getElementById("label").textContent = label;
+      b.disabled = !!busy;
+      b.classList.toggle("available", !!available);
+      if (tip) b.title = tip;
+    },
+  };
+</script>
+</body>
+</html>

@@ -1,4 +1,5 @@
 import axios from "axios";
+import { frenchValidation } from "./errors";
 
 // On appelle l'API en relatif (« /api ») : elle passe par le même port que le
 // front (5173) grâce au proxy Vite, qui redirige vers le backend (8000).
@@ -33,6 +34,10 @@ http.interceptors.request.use((config) => {
 http.interceptors.response.use(
   (response) => response,
   (error) => {
+    const data = error?.response?.data;
+    if (data && Array.isArray(data.detail)) {
+      data.detail = frenchValidation(data.detail);
+    }
     if (error?.response?.status === 401) {
       setToken("");
       if (window.location.pathname !== "/login") {

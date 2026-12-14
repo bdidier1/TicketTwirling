@@ -692,3 +692,46 @@ small.error {
     padding: 0.55rem 0.85rem;
   }
 }
+
+/* ── Saisie vocale (bêta) ─────────────────────────────────────────────── */
+.beta-badge {
+  display: inline-block;
+  background: #7048e8;
+  color: #fff;
+  font-size: 0.68rem;
+  font-weight: 800;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  line-height: 1;
+  padding: 0.22rem 0.42rem;
+  border-radius: 999px;
+  vertical-align: middle;
+}
+button.voice-btn {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-size: 0.95rem;
+}
+.voice-notice {
+  border: 2px solid #2f9e44;
+  background: #ebfbee;
+  color: #1b6e2f;
+  font-weight: 700;
+  border-radius: 6px;
+  padding: 0.75rem 1rem;
+  margin-bottom: 1rem;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+/* Icône qui tourne (chargement) : « mdi-loading mdi-spin ». */
+.mdi-spin svg,
+svg.mdi-spin,
+.mdi-spin {
+  animation: mdi-spin 1s linear infinite;
+}
+@keyframes mdi-spin {
+  to { transform: rotate(360deg); }
+}

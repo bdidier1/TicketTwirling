@@ -1,0 +1,60 @@
+[package]
+name = "ticket-twirling"
+version = "1.0.0"
+edition = "2021"
+description = "Serveur du point de vente Twirling Club Belfortain (API + interface + impression)"
+publish = false
+
+[[bin]]
+name = "TicketTwirling"
+path = "src/main.rs"
+
+[dependencies]
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "multipart"] }
+tokio = { version = "1", default-features = false, features = ["rt-multi-thread", "net", "macros", "time"] }
+# Caisse secondaire : relais vers la caisse principale (déjà utilisé par axum).
+hyper-util = { version = "0.1", default-features = false, features = ["client-legacy", "http1", "tokio"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+sha2 = { version = "0.10", default-features = false }
+hmac = "0.12"
+pbkdf2 = { version = "0.12", default-features = false, features = ["hmac"] }
+base64 = "0.22"
+getrandom = "0.2"
+ab_glyph = "0.2"
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp"] }
+qrcode = { version = "0.14", default-features = false }
+miniz_oxide = "0.8"
+wry = { version = "0.58", default-features = false }
+tao = { version = "0.38", default-features = false, features = ["rwh_06"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.59", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_Shell_Common",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "ico"] }
+miniz_oxide = "0.8"
+winresource = "0.1"
+
+[profile.release]
+# Optimisé pour la taille (exe ~25 % plus petit, un peu moins de RAM) :
+# la vitesse reste la même en pratique (vente < 1 ms, connexion ~30 ms).
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+debug = false

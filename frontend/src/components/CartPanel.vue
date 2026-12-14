@@ -3,6 +3,17 @@
     <h2 style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0; margin-bottom: 1rem">
       <v-icon size="22">mdi-cart</v-icon>
       Panier client
+      <button
+        v-if="voice"
+        class="secondary voice-btn"
+        style="margin-left: auto"
+        title="Dites ce que prend le client : aperçu avant d'ajouter au panier"
+        @click="emit('voice')"
+      >
+        <v-icon size="16">mdi-microphone</v-icon>
+        Vocal
+        <span class="beta-badge">bêta</span>
+      </button>
     </h2>
 
     <p v-if="items.length === 0" style="color: #888; margin: 0 0 1rem">
@@ -195,9 +206,11 @@ const props = defineProps({
   items: { type: Array, default: () => [] },
   total: { type: Number, default: 0 },
   busy: { type: Boolean, default: false },
+  // Affiche le bouton de saisie vocale (bêta).
+  voice: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["remove", "checkout", "change-qty"]);
+const emit = defineEmits(["remove", "checkout", "change-qty", "voice"]);
 
 const printMode = ref("global");
 

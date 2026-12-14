@@ -1,0 +1,265 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caisse de ce PC</title>
+<style>
+  /* Page « Caisse » : caisse principale ou secondaire (deux caisses, une seule base). */
+  :root { --green:#2e7d32; --green-bg:#e8f5e9; --red:#c62828; --red-bg:#fdecea; --line:#e3e6e4; --dim:#5f6b64; }
+  * { box-sizing:border-box; }
+  body { margin:0; background:#f5f6f5; color:#1d2320; font:15px/1.5 "Segoe UI", system-ui, sans-serif; }
+  main { max-width:860px; margin:0 auto; padding:28px 20px 48px; }
+  h1 { font-size:24px; margin:0 0 4px; }
+  .lead { color:var(--dim); margin:0 0 20px; }
+  .state { display:flex; gap:12px; align-items:center; padding:14px 16px; border-radius:10px; background:#fff;
+           border:1px solid var(--line); margin-bottom:20px; }
+  .dot { width:12px; height:12px; border-radius:50%; background:var(--green); flex:none; }
+  .state.off .dot { background:var(--red); }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:720px) { .grid { grid-template-columns:1fr; } }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:18px; display:flex;
+          flex-direction:column; gap:10px; }
+  .card.current { border-color:var(--green); box-shadow:0 0 0 1px var(--green) inset; }
+  .card h2 { font-size:17px; margin:0; display:flex; align-items:center; gap:8px; }
+  .tag { font-size:12px; font-weight:600; color:var(--green); background:var(--green-bg); padding:1px 8px; border-radius:20px; }
+  .card p { margin:0; color:var(--dim); }
+  button { font:inherit; border-radius:8px; padding:9px 14px; cursor:pointer; border:1px solid var(--green);
+           background:var(--green); color:#fff; font-weight:600; }
+  button.secondary { background:#fff; color:var(--green); }
+  button:disabled { opacity:.6; cursor:default; }
+  input { font:inherit; padding:8px 10px; border:1px solid #c9cfcb; border-radius:8px; width:100%; }
+  .row { display:flex; gap:8px; }
+  .row input { flex:1; }
+  .found { display:flex; flex-direction:column; gap:8px; }
+  .found .item { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:10px 12px;
+                 border:1px solid var(--line); border-radius:8px; }
+  .found .item small { display:block; color:var(--dim); }
+  .msg { padding:10px 12px; border-radius:8px; white-space:pre-line; }
+  .msg.err { background:var(--red-bg); color:var(--red); }
+  .msg.ok { background:var(--green-bg); color:var(--green); }
+  .msg.warn { background:#fff4e5; color:#8a5300; }
+  code { background:#eef1ef; padding:1px 6px; border-radius:4px; font-size:14px; }
+  .notes { margin-top:20px; color:var(--dim); font-size:14px; }
+  .notes li { margin-bottom:4px; }
+  .back { margin-bottom:16px; }
+  [hidden] { display:none !important; }
+  .postes { display:flex; flex-direction:column; gap:10px; }
+  .poste { border:1px solid var(--line); border-radius:8px; padding:10px 12px; }
+  .poste .head { display:flex; align-items:center; gap:8px; font-weight:600; }
+  .poste ul { margin:6px 0 0; padding-left:20px; color:var(--dim); }
+  .poste .off { color:var(--red); font-weight:400; font-size:13px; }
+</style>
+</head>
+<body>
+<main>
+  <button class="secondary back" id="back">← Retour à la caisse</button>
+  <h1>Caisse de ce PC</h1>
+  <p class="lead">Plusieurs caisses dans la salle, une seule base de données : les produits, le stock et les ventes
+    sont les mêmes partout, en temps réel. Les imprimantes peuvent être branchées sur n'importe quel PC :
+    une sur chaque caisse, ou les deux sur la même.</p>
+
+  <div class="state" id="state"><span class="dot"></span><div id="state-text">Chargement…</div></div>
+
+  <div class="grid">
+    <section class="card" id="card-main">
+      <h2>Caisse principale <span class="tag" id="tag-main" hidden>ce PC</span></h2>
+      <p>Ce PC garde la base de données. Il doit rester allumé, TicketTwirling ouvert, pendant toute la vente.
+        On peut y brancher une ou plusieurs imprimantes.</p>
+      <p id="address-line">Adresse à donner aux caisses secondaires : <code id="my-address">…</code></p>
+      <button id="use-main">Utiliser ce PC comme caisse principale</button>
+    </section>
+
+    <section class="card" id="card-second">
+      <h2>Caisse secondaire <span class="tag" id="tag-second" hidden>ce PC</span></h2>
+      <p>Ce PC utilise la base de la caisse principale. Par défaut, ses tickets sortent sur l'imprimante
+        branchée sur <b>ce</b> PC ; on peut choisir celle d'un autre PC dans <b>Paramètres</b>.</p>
+      <button id="search">Rechercher la caisse principale</button>
+      <div class="found" id="found"></div>
+      <label for="manual">Ou tapez son adresse (affichée sur la caisse principale) :</label>
+      <div class="row"><input id="manual" placeholder="ex. 192.168.1.20"><button class="secondary" id="connect-manual">Se connecter</button></div>
+    </section>
+  </div>
+
+  <div class="msg" id="msg" hidden style="margin-top:16px"></div>
+
+  <section class="card" style="margin-top:16px">
+    <h2>Imprimantes de chaque PC</h2>
+    <p>Chaque caisse choisit son imprimante dans <b>Paramètres</b>, parmi toutes celles-ci.
+      Sans choix, elle utilise l'imprimante à tickets branchée sur elle.</p>
+    <div id="postes" class="postes"></div>
+  </section>
+
+  <ul class="notes">
+    <li>Les deux PC doivent être sur le même réseau (même box ou même routeur, en Wi-Fi ou par câble). Internet n'est pas nécessaire.</li>
+    <li>Après la connexion, identifiez-vous avec un compte de la caisse principale, puis choisissez l'imprimante de ce PC dans <b>Paramètres</b>.</li>
+    <li>Les données propres à ce PC ne sont jamais effacées : elles reviennent si vous le repassez en caisse principale.</li>
+    <li>Gardez les caisses à la même version (bouton « Mettre à jour » sur chacune).</li>
+  </ul>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let state = null;
+
+  async function api(path, body) {
+    const r = await fetch("/__caisse/" + path, body === undefined ? {} : {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+    });
+    const data = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(data.detail || "Erreur " + r.status);
+    return data;
+  }
+
+  function show(text, kind) {
+    const m = $("msg");
+    m.hidden = !text;
+    m.className = "msg " + (kind || "");
+    m.textContent = text || "";
+  }
+
+  function render() {
+    const second = state.mode === "secondaire";
+    $("my-address").textContent = state.adresse;
+    $("address-line").hidden = second;
+    $("tag-main").hidden = second;
+    $("tag-second").hidden = !second;
+    $("card-main").classList.toggle("current", !second);
+    $("card-second").classList.toggle("current", second);
+    $("use-main").textContent = second ? "Repasser ce PC en caisse principale" : "Ce PC est la caisse principale";
+    $("use-main").disabled = !second;
+    const host = (state.principale || "").replace("http://", "");
+    $("state").classList.toggle("off", second && !state.connecte);
+    renderPostes();
+    $("state-text").innerHTML = second
+      ? (state.connecte
+          ? `<b>Caisse secondaire</b>, connectée à la caisse principale <code>${host}</code>.`
+          : `<b>Caisse secondaire</b> : la caisse principale <code>${host}</code> ne répond pas. Vérifiez qu'elle est allumée, TicketTwirling ouvert, sur le même réseau.`)
+      : `<b>Caisse principale</b> (${state.nom}) : ce PC garde la base de données.`;
+  }
+
+  function renderPostes() {
+    const box = $("postes");
+    box.innerHTML = "";
+    for (const p of state.postes || []) {
+      const div = document.createElement("div");
+      div.className = "poste";
+      const head = document.createElement("div");
+      head.className = "head";
+      head.textContent = p.nom;
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = (p.role === "principale" ? "caisse principale" : "caisse secondaire") +
+        (p.nom === state.ce_pc ? " · ce PC" : "");
+      head.append(tag);
+      if (!p.en_ligne) {
+        const off = document.createElement("span");
+        off.className = "off";
+        off.textContent = "déconnectée";
+        head.append(off);
+      }
+      const ul = document.createElement("ul");
+      const list = p.imprimantes || [];
+      for (const i of list) {
+        const li = document.createElement("li");
+        li.textContent = (i.label || i.name) + (i.offline ? " — hors ligne" : "");
+        ul.append(li);
+      }
+      if (!list.length) {
+        const li = document.createElement("li");
+        li.textContent = "Aucune imprimante";
+        ul.append(li);
+      }
+      div.append(head, ul);
+      box.append(div);
+    }
+  }
+
+  async function refresh() {
+    state = await api("etat");
+    render();
+  }
+
+  // Le changement de base déconnecte l'utilisateur (comptes et événements de l'autre base).
+  function restart() {
+    for (const k of ["pos_auth_token", "pos_auth_user", "pos_auth_role", "pos_current_event"]) localStorage.removeItem(k);
+    location.href = "/";
+  }
+
+  async function connect(url, name) {
+    show("");
+    try {
+      const info = await api("tester", { url });
+      const label = info.nom ? `${info.nom} (${info.url.replace("http://", "")})` : info.url;
+      let warn = "";
+      if (!info.meme_version)
+        warn = `\n\nAttention : la caisse principale est en version ${info.version}, ce PC en version ${state.version}. ` +
+               "Mettez-les à la même version avec le bouton « Mettre à jour ».";
+      if (!confirm(`Connecter ce PC à la caisse principale ${label} ?\n\n` +
+                   "Il utilisera sa base de données (produits, stock, ventes) et imprimera sur l'imprimante de ce PC. " +
+                   "Les données propres à ce PC sont conservées." + warn)) return;
+      await api("choisir", { mode: "secondaire", url: info.url });
+      restart();
+    } catch (e) {
+      show(e.message, "err");
+    }
+  }
+
+  $("search").onclick = async () => {
+    const btn = $("search");
+    btn.disabled = true;
+    btn.textContent = "Recherche…";
+    show("");
+    $("found").innerHTML = "";
+    try {
+      const list = await api("chercher", {});
+      if (!list.length) {
+        show("Aucune caisse principale trouvée sur le réseau.\n\nVérifiez qu'elle est allumée avec TicketTwirling ouvert, " +
+             "puis réessayez, ou tapez son adresse ci-dessous.", "warn");
+      }
+      for (const c of list) {
+        const item = document.createElement("div");
+        item.className = "item";
+        const text = document.createElement("div");
+        text.innerHTML = "<b></b><small></small>";
+        text.querySelector("b").textContent = c.nom || "Caisse";
+        text.querySelector("small").textContent = c.url.replace("http://", "") + " · version " + c.version +
+          (c.meme_version ? "" : " (différente de ce PC)");
+        const b = document.createElement("button");
+        b.textContent = "Se connecter";
+        b.onclick = () => connect(c.url);
+        item.append(text, b);
+        $("found").append(item);
+      }
+    } catch (e) {
+      show(e.message, "err");
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "Rechercher à nouveau";
+    }
+  };
+
+  $("connect-manual").onclick = () => {
+    const v = $("manual").value.trim();
+    if (!v) return show("Tapez l'adresse de la caisse principale (ex. 192.168.1.20).", "err");
+    connect(v);
+  };
+  $("manual").addEventListener("keydown", (e) => { if (e.key === "Enter") $("connect-manual").click(); });
+
+  $("use-main").onclick = async () => {
+    if (!confirm("Repasser ce PC en caisse principale ?\n\nIl utilisera de nouveau sa propre base de données " +
+                 "(celle qu'il avait avant de devenir caisse secondaire).")) return;
+    try {
+      await api("choisir", { mode: "principale" });
+      restart();
+    } catch (e) {
+      show(e.message, "err");
+    }
+  };
+
+  $("back").onclick = () => { location.href = "/"; };
+
+  refresh().catch((e) => show(e.message, "err"));
+  setInterval(() => refresh().catch(() => {}), 3000);
+</script>
+</body>
+</html>

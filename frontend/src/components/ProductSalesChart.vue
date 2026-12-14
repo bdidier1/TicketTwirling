@@ -1,8 +1,12 @@
 <template>
   <section class="panel">
     <h3>Tickets par produit</h3>
-    <div class="chart-box" v-if="chartData.labels.length">
-      <Bar :data="chartData" :options="chartOptions" />
+    <!-- Tous les produits : le graphique s'allonge (une barre lisible par produit)
+         et défile si la liste est longue. -->
+    <div class="chart-scroll" v-if="chartData.labels.length">
+      <div class="chart-box" :style="{ height: chartHeight + 'px' }">
+        <Bar :data="chartData" :options="chartOptions" />
+      </div>
     </div>
     <p v-else>Aucune statistique produit.</p>
   </section>
@@ -29,7 +33,11 @@ const props = defineProps({
   }
 });
 
-const topPoints = computed(() => props.points.slice(0, 10));
+// Tous les produits (avant : seulement les 10 premiers).
+const topPoints = computed(() => props.points);
+
+// 28 px par produit, au moins la hauteur d'origine (310 px).
+const chartHeight = computed(() => Math.max(310, topPoints.value.length * 28 + 60));
 
 const chartData = computed(() => ({
   labels: topPoints.value.map((p) => p.product_name),
@@ -47,14 +55,23 @@ const chartData = computed(() => ({
 const chartOptions = {
   responsive: true,
   maintainAspectRatio: false,
-  indexAxis: "y"
+  indexAxis: "y",
+  scales: {
+    // Afficher le nom de chaque produit, même quand il y en a beaucoup.
+    y: { ticks: { autoSkip: false } },
+    x: { beginAtZero: true, ticks: { precision: 0 } }
+  }
 };
 </script>
 
 <style scoped>
+.chart-scroll {
+  max-height: 520px;
+  overflow-y: auto;
+}
+
 .chart-box {
   position: relative;
-  height: 310px;
-  max-height: 310px;
+  min-height: 310px;
 }
 </style>

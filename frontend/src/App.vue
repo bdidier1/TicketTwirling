@@ -26,7 +26,8 @@
           <RouterLink to="/dashboard" @click="menuOpen = false">Tableau de bord</RouterLink>
 
           <!-- Sélecteur d'événement (à gauche de Paramètres) -->
-          <v-menu location="bottom end">
+          <!-- À chaque ouverture : liste et nombre de produits à jour. -->
+          <v-menu location="bottom end" @update:model-value="(open) => open && eventStore.load().catch(() => {})">
             <template #activator="{ props }">
               <button v-bind="props" class="nav-event-btn" :class="{ 'ml-auto-desktop': true }">
                 <v-icon size="16">mdi-calendar-star</v-icon>

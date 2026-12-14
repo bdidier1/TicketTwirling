@@ -34,13 +34,15 @@
 
         <!-- Imprimante : liste déroulante des imprimantes connectées au PC -->
         <div style="margin-bottom:1.25rem">
-          <label>Imprimante (connectée au PC)</label>
+          <label>Imprimante (branchée sur ce PC ou sur une autre caisse)</label>
           <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
             <select v-model="settings.printerName" style="flex:1;min-width:220px">
               <option value="">— Choisir une imprimante —</option>
-              <option v-for="p in printers" :key="p.name" :value="p.name">
-                {{ p.name }}{{ p.is_default ? ' (par défaut)' : '' }}{{ p.offline ? ' — hors ligne' : '' }}
-              </option>
+              <optgroup v-for="g in printerGroups" :key="g.key" :label="g.label">
+                <option v-for="p in g.printers" :key="p.name" :value="p.name">
+                  {{ p.name }}{{ p.offline ? ' — hors ligne' : '' }}
+                </option>
+              </optgroup>
             </select>
             <button class="secondary" :disabled="loadingPrinters" style="display:flex;align-items:center;gap:0.35rem" @click="loadPrinters">
               <v-icon size="16">{{ loadingPrinters ? 'mdi-loading mdi-spin' : 'mdi-refresh' }}</v-icon>
@@ -118,6 +120,48 @@
         <div v-if="saved" style="margin-top:1rem;color:#1d6f2c;font-weight:600;display:flex;align-items:center;gap:0.4rem">
           <v-icon size="16">mdi-check-circle</v-icon> Paramètres sauvegardés
         </div>
+      </section>
+
+      <!-- Saisie vocale (bêta) : clé Gemini, gardée sur la caisse principale -->
+      <section v-if="auth.isAdmin" class="panel">
+        <h2 style="display:flex;align-items:center;gap:0.5rem;margin-top:0">
+          <v-icon size="20">mdi-microphone</v-icon>
+          Saisie vocale
+          <span class="beta-badge">bêta</span>
+        </h2>
+        <p style="margin-top:0;color:#555">
+          Les boutons « Ajouter en vocal » et « Vocal » de la caisse utilisent Gemini (Google), gratuit.
+          Il faut une connexion Internet et une clé gratuite à créer sur
+          <strong>aistudio.google.com/apikey</strong>. La clé reste sur la caisse principale.
+        </p>
+        <p style="display:flex;align-items:center;gap:0.4rem;font-weight:600">
+          <template v-if="voiceStatus === null">Vérification…</template>
+          <template v-else-if="voiceStatus.configured">
+            <v-icon color="success" size="18">mdi-check-circle</v-icon>
+            Activée {{ voiceStatus.source === 'environnement' ? '(clé trouvée sur ce PC : variable GEMINI_API_KEY)' : '(clé enregistrée)' }}
+          </template>
+          <template v-else>
+            <v-icon color="warning" size="18">mdi-alert-circle</v-icon>
+            Pas encore configurée
+          </template>
+        </p>
+        <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
+          <input
+            v-model="voiceKey"
+            type="password"
+            autocomplete="off"
+            placeholder="Coller la clé Gemini (AIza…)"
+            style="flex:1;min-width:220px"
+          />
+          <button class="btn-success" :disabled="!voiceKey.trim() || voiceBusy" @click="saveVoiceKey(voiceKey)">Enregistrer</button>
+          <button
+            v-if="voiceStatus?.source === 'parametres'"
+            class="secondary"
+            :disabled="voiceBusy"
+            @click="saveVoiceKey('')"
+          >Retirer la clé</button>
+        </div>
+        <p v-if="voiceMessage" :style="{ color: voiceError ? '#b00020' : '#1d6f2c', fontWeight: 600, marginBottom: 0 }">{{ voiceMessage }}</p>
       </section>
 
       <!-- Accès téléphone par QR code -->
@@ -419,6 +463,7 @@ import { imagesApi } from "../api/images";
 import { printerApi } from "../api/printer";
 import { systemApi } from "../api/system";
 import { authApi } from "../api/auth";
+import { voiceApi } from "../api/voice";
 import { usersApi, logsApi } from "../api/users";
 import { resolveImageUrl } from "../utils/resolveUrl";
 import { TICKET_CSS } from "../utils/ticketPrinter";
@@ -586,6 +631,27 @@ async function loadAccess() {
 /* ─── Imprimantes connectées ───────────────────────────────────────────── */
 const printers = ref([]);
 const loadingPrinters = ref(false);
+
+// Imprimantes regroupées par PC (caisse principale d'abord).
+const printerGroups = computed(() => {
+  const groups = [];
+  for (const p of printers.value) {
+    const key = p.pc || "";
+    let g = groups.find((x) => x.key === key);
+    if (!g) {
+      const role = p.role === "principale" ? "caisse principale" : p.role === "secondaire" ? "caisse secondaire" : "";
+      g = {
+        key,
+        label: key ? `Branchées sur ${key}${role ? " (" + role + ")" : ""}` : "Imprimantes",
+        printers: [],
+        main: p.role === "principale",
+      };
+      groups.push(g);
+    }
+    g.printers.push(p);
+  }
+  return groups.sort((a, b) => Number(b.main) - Number(a.main));
+});
 
 async function loadPrinters() {
   loadingPrinters.value = true;
@@ -815,6 +881,48 @@ function selectTabFromHash() {
 }
 
 watch(() => route.hash, selectTabFromHash);
+
+/* ── Saisie vocale (bêta) ──────────────────────────────────────────────── */
+const voiceStatus = ref(null);
+const voiceKey = ref("");
+const voiceBusy = ref(false);
+const voiceMessage = ref("");
+const voiceError = ref(false);
+
+async function loadVoiceStatus() {
+  try {
+    voiceStatus.value = (await voiceApi.status()).data;
+  } catch {
+    voiceStatus.value = { configured: false };
+  }
+}
+
+async function saveVoiceKey(key) {
+  voiceBusy.value = true;
+  voiceMessage.value = "";
+  voiceError.value = false;
+  try {
+    voiceStatus.value = (await voiceApi.saveKey(key)).data;
+    voiceKey.value = "";
+    if (!key) {
+      voiceMessage.value = "Clé retirée.";
+      return;
+    }
+    // Essai réel : une phrase écrite, analysée par Gemini.
+    voiceMessage.value = "Clé enregistrée, essai en cours…";
+    await voiceApi.products({ text: "un café à un euro, stock dix" });
+    voiceMessage.value = "Clé enregistrée et testée : la saisie vocale fonctionne.";
+  } catch (e) {
+    voiceError.value = true;
+    voiceMessage.value = e?.response?.data?.detail || "Impossible d'enregistrer la clé.";
+  } finally {
+    voiceBusy.value = false;
+  }
+}
+
+onMounted(() => {
+  if (auth.isAdmin) loadVoiceStatus();
+});
 
 onMounted(async () => {
   // Charge la configuration imprimante DU COMPTE (serveur).
