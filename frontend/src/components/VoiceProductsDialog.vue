@@ -1,11 +1,13 @@
 <template>
   <v-dialog :model-value="modelValue" max-width="760" persistent @update:model-value="close">
-    <v-card>
-      <v-card-title class="vtitle">
-        <v-icon size="20">mdi-microphone</v-icon>
-        Ajouter des produits en vocal
-        <span class="beta-badge">bêta</span>
-      </v-card-title>
+    <v-card class="voice-card voice-card--products">
+      <div class="voice-head voice-head--products">
+        <div class="voice-head-icon"><v-icon size="26" color="white">mdi-package-variant-plus</v-icon></div>
+        <div class="voice-head-text">
+          <div class="voice-head-title">Créer des produits en vocal <span class="beta-badge beta-badge--light">bêta</span></div>
+          <div class="voice-head-sub">Ce que vous dites devient des <strong>produits de la caisse</strong> (nom, prix, stock). Rien n'est vendu.</div>
+        </div>
+      </div>
 
       <v-card-text class="pa-4">
         <div v-if="notConfigured" class="danger-banner">
@@ -15,13 +17,14 @@
 
         <VoiceListening
           v-if="voice.phase.value !== 'idle'"
+          mode="products"
           :phase="voice.phase.value"
           :level="voice.level.value"
           :elapsed="voice.elapsed.value"
           :seconds="voice.seconds.value"
           :hint="rows.length
             ? 'Complétez ou corrigez : « le thé à 1 euro », « le stock des crêpes c\'est 30 », « enlève le coca »…'
-            : 'Exemple : « 3 Coca à 1 euro avec un stock de 24, des crêpes à 2 euros 50, stock 40 »'"
+            : 'Exemple : « met coca à 1€ avec un stock de 24, des crêpes à 2 euros 50, stock 40, etc... »'"
           @finish="voice.finish"
           @cancel="voice.cancel"
         />
@@ -109,9 +112,9 @@
         <button class="secondary" :disabled="busy || notConfigured" @click="voice.listen">
           <v-icon size="16">mdi-microphone</v-icon> {{ rows.length ? 'Compléter en vocal' : 'Parler' }}
         </button>
-        <button class="btn-success" :disabled="!rows.length || busy" @click="confirm">
-          <v-icon size="16">{{ busy ? 'mdi-loading mdi-spin' : 'mdi-check' }}</v-icon>
-          Ajouter {{ rows.length }} produit{{ rows.length > 1 ? 's' : '' }}
+        <button class="btn-voice-products" :disabled="!rows.length || busy" @click="confirm">
+          <v-icon size="16">{{ busy ? 'mdi-loading mdi-spin' : 'mdi-package-variant-plus' }}</v-icon>
+          Créer {{ rows.length }} produit{{ rows.length > 1 ? 's' : '' }}
         </button>
       </v-card-actions>
     </v-card>
@@ -315,7 +318,7 @@ watch(
 .thumb img { width: 100%; height: 100%; display: block; }
 .emoji-input { width: 70px !important; min-width: 0 !important; margin-top: 0.3rem; text-align: center; font-size: 1.1rem; }
 .icon-btn { background: none; border: none; cursor: pointer; color: #888; padding: 0.25rem; }
-.link-btn { background: none; border: none; color: #2f9e44; cursor: pointer; display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0; font-weight: 600; }
+.link-btn { background: none; border: none; color: #5f3dc4; cursor: pointer; display: flex; align-items: center; gap: 0.25rem; padding: 0.25rem 0; font-weight: 600; }
 .text-mode { display: flex; gap: 0.5rem; margin-top: 1rem; }
 .text-mode input { flex: 1; }
 </style>

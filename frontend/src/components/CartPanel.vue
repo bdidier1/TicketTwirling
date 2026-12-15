@@ -5,13 +5,13 @@
       Panier client
       <button
         v-if="voice"
-        class="secondary voice-btn"
+        class="secondary voice-btn voice-btn--cart"
         style="margin-left: auto"
         title="Dites ce que prend le client : aperçu avant d'ajouter au panier"
         @click="emit('voice')"
       >
-        <v-icon size="16">mdi-microphone</v-icon>
-        Vocal
+        <v-icon size="16">mdi-cart-plus</v-icon>
+        Panier en vocal
         <span class="beta-badge">bêta</span>
       </button>
     </h2>
@@ -109,7 +109,7 @@
 
           <p v-if="changeCents === 0" class="cash-exact">
             <v-icon size="16">mdi-check-circle</v-icon>
-            Compte juste — rien à rendre.
+            Compte juste, rien à rendre.
           </p>
 
           <template v-else>

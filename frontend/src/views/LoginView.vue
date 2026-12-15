@@ -4,7 +4,7 @@
       <div class="login-head">
         <img src="../assets/twirling-logo.png" alt="Logo" class="login-logo" />
         <h1>Twirling Club Belfortain</h1>
-        <p>Point de Vente — Connexion</p>
+        <p>Connexion au point de vente</p>
       </div>
 
       <form @submit.prevent="submit">
@@ -18,6 +18,7 @@
           spellcheck="false"
           placeholder="Votre identifiant"
           autofocus
+          @keydown.enter.prevent="focusField('login-pass')"
         />
 
         <label for="login-pass" style="margin-top: 0.9rem">Mot de passe</label>
@@ -70,6 +71,11 @@ const password = ref("");
 const error = ref("");
 const busy = ref(false);
 const showPassword = ref(false);
+
+// Entrée dans le pseudo : on passe au mot de passe (Entrée y valide la connexion).
+function focusField(id) {
+  document.getElementById(id)?.focus();
+}
 
 async function submit() {
   error.value = "";

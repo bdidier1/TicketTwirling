@@ -1,11 +1,13 @@
 <template>
   <v-dialog :model-value="modelValue" max-width="680" persistent @update:model-value="close">
-    <v-card>
-      <v-card-title class="vtitle">
-        <v-icon size="20">mdi-microphone</v-icon>
-        Panier en vocal
-        <span class="beta-badge">bêta</span>
-      </v-card-title>
+    <v-card class="voice-card voice-card--cart">
+      <div class="voice-head voice-head--cart">
+        <div class="voice-head-icon"><v-icon size="26" color="white">mdi-cart-plus</v-icon></div>
+        <div class="voice-head-text">
+          <div class="voice-head-title">Panier en vocal <span class="beta-badge beta-badge--light">bêta</span></div>
+          <div class="voice-head-sub">Ce que vous dites est mis dans le <strong>panier du client</strong>, pour la vente en cours.</div>
+        </div>
+      </div>
 
       <v-card-text class="pa-4">
         <div v-if="notConfigured" class="danger-banner">
@@ -15,6 +17,7 @@
 
         <VoiceListening
           v-if="voice.phase.value !== 'idle'"
+          mode="cart"
           :phase="voice.phase.value"
           :level="voice.level.value"
           :elapsed="voice.elapsed.value"
@@ -38,7 +41,7 @@
                   <td data-label="Produit">
                     <div class="cell">
                       <select v-model="row.productId" @change="row.flags.product = ''">
-                        <option :value="null">— Choisir —</option>
+                        <option :value="null">Choisir un produit</option>
                         <option v-for="p in products" :key="p.id" :value="p.id">
                           {{ p.name }} ({{ Number(p.price).toFixed(2) }} €, {{ p.stock_quantity }} en stock)
                         </option>
@@ -137,7 +140,7 @@ function toRow(a) {
 
 function subtotal(row) {
   const p = byId.value[row.productId];
-  if (!p || row.free) return row.free && p ? "Offert" : "—";
+  if (!p || row.free) return row.free && p ? "Offert" : "";
   return (Number(p.price) * (Number(row.quantity) || 0)).toFixed(2) + " €";
 }
 

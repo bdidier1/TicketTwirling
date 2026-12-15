@@ -37,10 +37,10 @@
           <label>Imprimante (branchée sur ce PC ou sur une autre caisse)</label>
           <div style="display:flex;gap:0.5rem;align-items:center;flex-wrap:wrap">
             <select v-model="settings.printerName" style="flex:1;min-width:220px">
-              <option value="">— Choisir une imprimante —</option>
+              <option value="">Choisir une imprimante</option>
               <optgroup v-for="g in printerGroups" :key="g.key" :label="g.label">
                 <option v-for="p in g.printers" :key="p.name" :value="p.name">
-                  {{ p.name }}{{ p.offline ? ' — hors ligne' : '' }}
+                  {{ p.name }}{{ p.offline ? ' (hors ligne)' : '' }}
                 </option>
               </optgroup>
             </select>
@@ -329,7 +329,7 @@
                 <td data-label="Date">{{ formatLogDate(l.created_at) }}</td>
                 <td data-label="Utilisateur" style="font-weight:600">{{ l.username }}</td>
                 <td data-label="Action">{{ logAction(l) }}</td>
-                <td data-label="Ticket">{{ l.sale_id ? '#' + l.sale_id : '—' }}</td>
+                <td data-label="Ticket">{{ l.sale_id ? '#' + l.sale_id : '' }}</td>
                 <td data-label="Résultat">
                   <span class="log-status" :class="`st-${l.status}`">{{ logStatus(l.status) }}</span>
                 </td>

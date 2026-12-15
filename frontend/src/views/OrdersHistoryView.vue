@@ -169,6 +169,7 @@
 
 <script setup>
 import { computed, onMounted, ref, watch } from "vue";
+import { onLiveChange } from "../utils/liveSync";
 import { RouterLink } from "vue-router";
 
 import { salesApi } from "../api/sales";
@@ -244,6 +245,8 @@ async function loadOrders() {
   const { data } = await salesApi.history(eventStore.currentEventId);
   orders.value = data;
 }
+// Commandes passées sur un autre PC : ajoutées sans recharger la page.
+onLiveChange(loadOrders);
 
 /* ─── Réimpression (popup : choix du ticket + aperçu) ───────────────────── */
 const reprintDialog = ref(false);

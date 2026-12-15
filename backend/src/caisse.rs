@@ -639,7 +639,7 @@ impl Caisse {
                 "printed",
                 StatusCode::OK,
                 json!({ "status": "printed", "confirmed": true, "queued_jobs": 0,
-                        "message": format!("{what} imprimé — Confirmé.") }),
+                        "message": format!("{what} imprimé.") }),
             ),
         };
         report["status"] = json!(status);

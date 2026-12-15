@@ -88,6 +88,7 @@ import { usePosStore } from "./stores/posStore";
 import { useAuthStore } from "./stores/authStore";
 import { useEventStore } from "./stores/eventStore";
 import { usePrinterStore } from "./stores/printerStore";
+import { changeTick, startLiveSync } from "./utils/liveSync";
 
 const store = usePosStore();
 const auth = useAuthStore();
@@ -130,6 +131,12 @@ async function loadEventsIfAuthenticated() {
 }
 
 watch(() => auth.isAuthenticated, loadEventsIfAuthenticated);
+
+// Mise à jour en direct : événements (nom, nombre de produits…) modifiés ailleurs.
+startLiveSync();
+watch(changeTick, () => {
+  if (auth.isAuthenticated && eventStore.loaded) eventStore.load().catch(() => {});
+});
 
 onMounted(async () => {
   if (auth.isAuthenticated) {

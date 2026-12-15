@@ -18,6 +18,7 @@
           spellcheck="false"
           placeholder="Choisissez un identifiant"
           autofocus
+          @keydown.enter.prevent="focusField('reg-pass')"
         />
 
         <label for="reg-pass" style="margin-top: 0.9rem">Mot de passe</label>
@@ -31,6 +32,7 @@
             autocorrect="off"
             spellcheck="false"
             placeholder="Au moins 4 caractères"
+            @keydown.enter.prevent="focusField('reg-pass2')"
           />
           <button type="button" class="pass-toggle" @click="showPassword = !showPassword">
             <v-icon size="20">{{ showPassword ? 'mdi-eye-off' : 'mdi-eye' }}</v-icon>
@@ -82,6 +84,11 @@ const password2 = ref("");
 const error = ref("");
 const busy = ref(false);
 const showPassword = ref(false);
+
+// Entrée dans un champ : on passe au suivant (Entrée sur le dernier crée le compte).
+function focusField(id) {
+  document.getElementById(id)?.focus();
+}
 
 async function submit() {
   error.value = "";

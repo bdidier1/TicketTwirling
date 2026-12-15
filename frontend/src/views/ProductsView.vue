@@ -29,6 +29,7 @@
 
 <script setup>
 import { onMounted, ref } from "vue";
+import { onLiveChange } from "../utils/liveSync";
 import { useRouter } from "vue-router";
 
 import ProductForm from "../components/ProductForm.vue";
@@ -113,4 +114,5 @@ async function deleteProduct(id) {
 }
 
 onMounted(loadProducts);
+onLiveChange(loadProducts);
 </script>

@@ -49,13 +49,13 @@
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
           <button
             v-if="canVoice"
-            class="secondary voice-btn"
+            class="secondary voice-btn voice-btn--products"
             :disabled="!eventStore.currentEventId"
-            title="Dictez vos produits (nom, prix, stock) : aperçu avant d'ajouter"
+            title="Créer de nouveaux produits en les dictant (nom, prix, stock) : aperçu avant de créer"
             @click="voiceProductsOpen = true"
           >
-            <v-icon size="16">mdi-microphone</v-icon>
-            Ajouter en vocal
+            <v-icon size="16">mdi-package-variant-plus</v-icon>
+            Créer en vocal
             <span class="beta-badge">bêta</span>
           </button>
           <button class="btn-success" style="display:flex;align-items:center;gap:0.4rem" @click="openNewProduct">
@@ -186,7 +186,7 @@
     <p style="margin: 0 0 1rem; color: #444">
       Numéro de ticket : <strong>#{{ lastSaleId }}</strong>
       <span v-if="savedPrintMode === 'per-product'" style="margin-left:0.5rem;font-size:0.85rem;color:#666">
-        — {{ savedCartSnapshot.length }} ticket(s) séparés
+        ({{ savedCartSnapshot.length }} tickets séparés)
       </span>
     </p>
 
@@ -194,7 +194,7 @@
     <div v-if="previewSections.length" class="ticket-previews">
       <p class="preview-label">
         <v-icon size="15">mdi-eye-outline</v-icon>
-        Aperçu — exactement ce qui sera imprimé
+        Aperçu : exactement ce qui sera imprimé
       </p>
       <div class="previews-grid">
         <div v-for="(html, i) in previewSections" :key="i" class="preview-item">
@@ -349,6 +349,7 @@ import TicketPreview from "../components/TicketPreview.vue";
 import VoiceProductsDialog from "../components/VoiceProductsDialog.vue";
 import VoiceCartDialog from "../components/VoiceCartDialog.vue";
 import { voiceSupported } from "../utils/voiceRecorder";
+import { onLiveChange } from "../utils/liveSync";
 import { productsApi } from "../api/products";
 import { salesApi } from "../api/sales";
 import { printerApi } from "../api/printer";
@@ -404,6 +405,9 @@ async function loadProducts() {
   // ou depuis un autre appareil).
   store.pruneCart(data.map((p) => p.id));
 }
+
+// Stock et produits modifiés depuis un autre PC : mis à jour sans recharger la page.
+onLiveChange(loadProducts);
 
 function openNewProduct() {
   editingProduct.value = null;

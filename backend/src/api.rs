@@ -1392,9 +1392,12 @@ fn dashboard(app: &App, req: &Req) -> ApiResult {
         0
     };
 
+    // Les ventes sont enregistrées en heure universelle : jours et heures sont
+    // regroupés à l'heure de ce PC (sinon décalage d'une ou deux heures).
+    let local = "datetime(s.created_at, 'localtime')";
     let mut stmt = conn.prepare(&format!(
-        "SELECT date(s.created_at), coalesce(sum(s.total_amount), 0) FROM sales s WHERE {where_sql} \
-         GROUP BY date(s.created_at) ORDER BY date(s.created_at) ASC"
+        "SELECT date({local}), coalesce(sum(s.total_amount), 0) FROM sales s WHERE {where_sql} \
+         GROUP BY date({local}) ORDER BY date({local}) ASC"
     ))?;
     let by_day = stmt
         .query_map(params_from_iter(args.iter()), |r| {
@@ -1405,7 +1408,7 @@ fn dashboard(app: &App, req: &Req) -> ApiResult {
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
-    let hour = "CAST(CAST(STRFTIME('%H', s.created_at) AS INTEGER) AS INTEGER)";
+    let hour = "CAST(STRFTIME('%H', datetime(s.created_at, 'localtime')) AS INTEGER)";
     let mut stmt = conn.prepare(&format!(
         "SELECT {hour}, count(s.id), coalesce(sum(s.total_amount), 0) FROM sales s WHERE {where_sql} \
          GROUP BY {hour} ORDER BY {hour} ASC"
@@ -1420,18 +1423,52 @@ fn dashboard(app: &App, req: &Req) -> ApiResult {
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    // Courbe dans le temps : par heure si toutes les ventes tiennent sur un
+    // seul jour, sinon par jour.
+    let one_day = by_day.len() <= 1;
+    let bucket = if one_day {
+        format!("strftime('%Y-%m-%d %H:00', {local})")
+    } else {
+        format!("date({local})")
+    };
     let mut stmt = conn.prepare(&format!(
-        "SELECT p.name, coalesce(sum(si.quantity), 0), coalesce(sum(si.line_total), 0) \
+        "SELECT {bucket}, count(s.id), coalesce(sum(s.total_amount), 0) FROM sales s WHERE {where_sql} \
+         GROUP BY {bucket} ORDER BY {bucket} ASC"
+    ))?;
+    let timeline = stmt
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(json!({
+                "t": r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                "orders": r.get::<_, i64>(1)?,
+                "revenue": money_str(cents_from_sql(r.get_ref(2)?)),
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Ventes par produit (nom affiché tel qu'au moment de la vente si le
+    // produit a été supprimé depuis). « offered » : unités offertes (0 €).
+    let mut stmt = conn.prepare(&format!(
+        "SELECT p.name, coalesce(sum(si.quantity), 0), coalesce(sum(si.line_total), 0), p.image_url, p.id, \
+         coalesce(sum(CASE WHEN si.line_total = 0 THEN si.quantity ELSE 0 END), 0), p.is_active \
          FROM products p JOIN sale_items si ON si.product_id = p.id JOIN sales s ON s.id = si.sale_id \
          WHERE {where_sql} GROUP BY p.id \
          ORDER BY coalesce(sum(si.quantity), 0) DESC, p.name ASC"
     ))?;
     let by_product = stmt
         .query_map(params_from_iter(args.iter()), |r| {
+            let raw: String = r.get(0)?;
+            // Produit supprimé : son nom porte le suffixe « __delN ».
+            let name = match raw.rfind("__del") {
+                Some(i) if !r.get::<_, bool>(6)? => raw[..i].to_string(),
+                _ => raw,
+            };
             Ok(json!({
-                "product_name": r.get::<_, String>(0)?,
+                "product_id": r.get::<_, i64>(4)?,
+                "product_name": name,
                 "quantity": r.get::<_, i64>(1)?,
                 "revenue": money_str(cents_from_sql(r.get_ref(2)?)),
+                "image_url": r.get::<_, Option<String>>(3)?,
+                "offered": r.get::<_, i64>(5)?,
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -1445,6 +1482,7 @@ fn dashboard(app: &App, req: &Req) -> ApiResult {
         "revenue_by_day": by_day,
         "sales_by_hour": by_hour,
         "products_by_quantity": by_product,
+        "timeline": { "granularity": if one_day { "hour" } else { "day" }, "points": timeline },
     }))
 }
 
@@ -1607,7 +1645,7 @@ fn print_test(app: &App, req: &Req) -> ApiResult {
     if queued > 0 {
         return print_response("queued", false, queued, format!("Ticket de test en file d'attente ({queued})."));
     }
-    print_response("printed", true, 0, "Ticket de test imprimé — Confirmé.".into())
+    print_response("printed", true, 0, "Ticket de test imprimé.".into())
 }
 
 /// Logo de l'événement : image envoyée (fichier) ou image intégrée (data URI).
@@ -1760,7 +1798,7 @@ fn print_sale(app: &App, req: &Req) -> ApiResult {
     if queued > 0 {
         return print_response("queued", false, queued, format!("Ticket en file d'attente ({queued} en attente)."));
     }
-    print_response("printed", true, 0, "Ticket imprimé — Confirmé.".into())
+    print_response("printed", true, 0, "Ticket imprimé.".into())
 }
 
 /// Découpe comme `str.splitlines()`.

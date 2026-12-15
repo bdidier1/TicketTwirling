@@ -161,7 +161,7 @@
       const list = p.imprimantes || [];
       for (const i of list) {
         const li = document.createElement("li");
-        li.textContent = (i.label || i.name) + (i.offline ? " — hors ligne" : "");
+        li.textContent = (i.label || i.name) + (i.offline ? " (hors ligne)" : "");
         ul.append(li);
       }
       if (!list.length) {

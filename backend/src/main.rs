@@ -43,6 +43,53 @@ use api::{json_resp, App, Req};
 const BODY_LIMIT: usize = 64 * 1024 * 1024;
 
 // ---------------------------------------------------------------------------
+// Mise à jour en direct : chaque modification (vente, produit, événement…)
+// augmente un compteur. Les écrans ouverts, sur ce PC ou sur une caisse
+// secondaire, attendent ce compteur (GET /api/sync?since=N) et se rechargent
+// dès qu'il change. Une attente ne coûte ni calcul ni requête répétée.
+// ---------------------------------------------------------------------------
+
+static REVISION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+static CHANGED: tokio::sync::Notify = tokio::sync::Notify::const_new();
+/// Durée maximale d'une attente (sous le délai du relais des caisses secondaires).
+const SYNC_WAIT: Duration = Duration::from_secs(15);
+
+/// Requêtes qui modifient les données vues par les écrans.
+fn changes_data(method: &Method, path: &str) -> bool {
+    if matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS) || !path.starts_with("/api/") {
+        return false;
+    }
+    const READ_ONLY: [&str; 8] = [
+        "/api/auth/",
+        "/api/caisse/",
+        "/api/printer/",
+        "/api/voice/products",
+        "/api/voice/cart",
+        "/api/voice/key",
+        "/api/products/upload-image",
+        "/api/system/",
+    ];
+    !READ_ONLY.iter().any(|p| path == *p || path.starts_with(p)) || path == "/api/voice/products/apply"
+}
+
+fn mark_changed() {
+    REVISION.fetch_add(1, Ordering::SeqCst);
+    CHANGED.notify_waiters();
+}
+
+async fn wait_for_change(since: u64) -> Response {
+    let notified = CHANGED.notified();
+    tokio::pin!(notified);
+    notified.as_mut().enable();
+    if REVISION.load(Ordering::SeqCst) == since {
+        let _ = tokio::time::timeout(SYNC_WAIT, notified).await;
+    }
+    let mut resp = json_resp(StatusCode::OK, &json!({ "rev": REVISION.load(Ordering::SeqCst) }));
+    resp.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    resp
+}
+
+// ---------------------------------------------------------------------------
 // Interface intégrée (frontend/dist, compressée à la compilation)
 // ---------------------------------------------------------------------------
 
@@ -197,6 +244,9 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<std:
     let relayed = principale.is_some() && (path.starts_with("/api/") || path.starts_with("/uploads/"));
     let mut resp = if relayed && !(method == Method::OPTIONS) {
         app.caisse.secondary(peer, principale.as_deref().unwrap_or_default(), &path, req).await
+    } else if path == "/api/sync" && method == Method::GET {
+        let since = query.get("since").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
+        wait_for_change(since).await
     } else if path == "/api/caisse/annonce" && method == Method::POST {
         // Une caisse secondaire se signale (avec ses imprimantes).
         let body = to_bytes(req.into_body(), 1024 * 1024).await.unwrap_or_default();
@@ -204,7 +254,7 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<std:
         app.caisse.announce(peer, &body)
     } else if path == "/api/products/upload-image" && method == Method::POST {
         let file = read_upload(req).await;
-        let r = Req { method, headers: headers.clone(), query, body: Default::default() };
+        let r = Req { method: method.clone(), headers: headers.clone(), query, body: Default::default() };
         let app2 = app.clone();
         run_blocking(move || api::upload_image(&app2, &r, file).unwrap_or_else(|e| e.into_response())).await
     } else {
@@ -224,6 +274,9 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<std:
         }
     };
 
+    if !relayed && resp.status().is_success() && changes_data(&method, &path) {
+        mark_changed();
+    }
     if has_origin {
         resp.headers_mut()
             .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));

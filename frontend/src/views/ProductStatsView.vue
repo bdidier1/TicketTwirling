@@ -50,6 +50,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from "vue";
+import { onLiveChange } from "../utils/liveSync";
 import { RouterLink, useRoute } from "vue-router";
 
 import { productsApi } from "../api/products";
@@ -74,4 +75,5 @@ async function loadStats() {
 }
 
 onMounted(loadStats);
+onLiveChange(loadStats);
 </script>

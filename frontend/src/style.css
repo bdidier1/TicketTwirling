@@ -735,3 +735,50 @@ svg.mdi-spin,
 @keyframes mdi-spin {
   to { transform: rotate(360deg); }
 }
+
+/* Les deux fenêtres vocales ne se ressemblent pas : violet = créer des
+   produits, vert = panier du client. */
+.voice-card { overflow: hidden; }
+.voice-card--products { border-top: 6px solid #5f3dc4; }
+.voice-card--cart { border-top: 6px solid #2f9e44; }
+.voice-head {
+  display: flex;
+  align-items: center;
+  gap: 0.9rem;
+  padding: 1rem 1.25rem;
+}
+.voice-head--products { background: #f3f0ff; }
+.voice-head--cart { background: #ebfbee; }
+.voice-head-icon {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.voice-head--products .voice-head-icon { background: #5f3dc4; }
+.voice-head--cart .voice-head-icon { background: #2f9e44; }
+.voice-head-title {
+  font-size: 1.15rem;
+  font-weight: 800;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.voice-head--products .voice-head-title { color: #4527a0; }
+.voice-head--cart .voice-head-title { color: #1b6e2f; }
+.voice-head-sub { color: #444; font-size: 0.9rem; margin-top: 0.15rem; }
+.voice-head--cart .beta-badge { background: #2b8a3e; }
+button.btn-voice-products {
+  background: #5f3dc4;
+  color: #fff;
+  border: 1px solid #5f3dc4;
+}
+button.btn-voice-products:hover:not(:disabled) { background: #4c2fb0; }
+button.btn-voice-products:disabled { opacity: 0.55; }
+/* Boutons d'ouverture dans la caisse, aux couleurs de leur fenêtre. */
+button.voice-btn--products { border-color: #5f3dc4 !important; color: #5f3dc4 !important; }
+button.voice-btn--cart { border-color: #2f9e44 !important; color: #2b8a3e !important; }
+button.voice-btn--cart .beta-badge { background: #2b8a3e; }

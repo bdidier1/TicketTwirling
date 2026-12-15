@@ -26,7 +26,7 @@
               :alt="`Image ${product.name}`"
               style="width: 44px; height: 44px; object-fit: cover; border-radius: 6px"
             />
-            <span v-else style="color:#aaa;font-size:0.8rem">—</span>
+            <span v-else style="color:#aaa;font-size:0.8rem">Aucune</span>
           </td>
           <td data-label="Nom" style="font-weight:600">{{ product.name }}</td>
           <td data-label="Prix">{{ toCurrency(product.price) }}</td>

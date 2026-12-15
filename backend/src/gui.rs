@@ -33,7 +33,7 @@ use crate::{update, winui};
 const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
      --disable-gpu --disable-background-networking --disable-component-update";
 
-pub const TITLE: &str = "Twirling Club Belfortain — Point de Vente";
+pub const TITLE: &str = "Twirling Club Belfortain · Point de Vente";
 /// Hauteur de la barre de titre (comme celle de Windows 11).
 const TITLE_HEIGHT: f64 = 32.0;
 
