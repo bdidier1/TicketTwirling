@@ -1,0 +1,399 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8" />
+<title>Installation de TicketTwirling</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body {
+    font-family: "Segoe UI", system-ui, sans-serif;
+    background: #f4f5f7;
+    color: #1f2328;
+    font-size: 15px;
+    display: flex;
+    flex-direction: column;
+    user-select: none;
+  }
+  header {
+    background: #fff;
+    border-bottom: 1px solid #e3e6ea;
+    padding: 22px 28px;
+    display: flex;
+    align-items: center;
+    gap: 16px;
+  }
+  header img { width: 64px; height: 64px; }
+  header h1 { margin: 0; font-size: 22px; }
+  header p { margin: 2px 0 0; color: #666; font-size: 14px; }
+  .ver { margin-left: auto; align-self: flex-start; background: #ebfbee; color: #2b8a3e; font-weight: 700; font-size: 12px; padding: 4px 10px; border-radius: 999px; }
+  main { flex: 1; overflow-y: auto; padding: 22px 28px; }
+  footer {
+    background: #fff;
+    border-top: 1px solid #e3e6ea;
+    padding: 14px 28px;
+    display: flex;
+    justify-content: flex-end;
+    gap: 10px;
+  }
+  h2 { margin: 0 0 6px; font-size: 20px; }
+  .lead { margin: 0 0 18px; color: #555; line-height: 1.45; }
+  .card {
+    background: #fff;
+    border: 1px solid #e3e6ea;
+    border-radius: 12px;
+    padding: 14px 16px;
+    margin-bottom: 12px;
+  }
+  .row { display: flex; gap: 12px; align-items: flex-start; }
+  .row + .row { margin-top: 12px; }
+  .ico {
+    flex-shrink: 0;
+    width: 34px; height: 34px;
+    border-radius: 9px;
+    background: #ebfbee;
+    color: #2f9e44;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .ico svg { width: 20px; height: 20px; }
+  .ico.blue { background: #e7f5ff; color: #1c7ed6; }
+  .ico.orange { background: #fff4e6; color: #e8590c; }
+  .row strong, label.check strong { display: block; font-size: 15px; }
+  .row small, label.check small { display: block; color: #777; font-size: 13px; margin-top: 2px; line-height: 1.4; word-break: break-all; }
+  .row small.wrap, label.check small.wrap { word-break: normal; }
+  label.check { display: flex; gap: 12px; align-items: flex-start; cursor: pointer; }
+  label.check input {
+    appearance: none;
+    flex-shrink: 0;
+    width: 22px; height: 22px;
+    margin: 2px 0 0;
+    border: 2px solid #adb5bd;
+    border-radius: 6px;
+    background: #fff;
+    cursor: pointer;
+    display: grid;
+    place-content: center;
+  }
+  label.check input:checked { background: #2f9e44; border-color: #2f9e44; }
+  label.check input:checked::after { content: ""; width: 6px; height: 11px; border: solid #fff; border-width: 0 3px 3px 0; transform: rotate(45deg) translate(-1px, -1px); }
+  .found { border-color: #b2f2bb; background: #f4fcf5; }
+  button {
+    font: inherit;
+    font-weight: 700;
+    border-radius: 9px;
+    padding: 10px 20px;
+    cursor: pointer;
+    border: 1px solid #ced4da;
+    background: #fff;
+    color: #1f2328;
+  }
+  button:hover { background: #f1f3f5; }
+  button.primary { background: #2f9e44; border-color: #2f9e44; color: #fff; padding: 10px 26px; }
+  button.primary:hover { background: #2b8a3e; }
+  button:focus-visible { outline: 3px solid rgba(47, 158, 68, 0.35); outline-offset: 2px; }
+  .center { text-align: center; padding-top: 30px; }
+  .spinner {
+    width: 54px; height: 54px;
+    border: 5px solid #d3f9d8;
+    border-top-color: #2f9e44;
+    border-radius: 50%;
+    margin: 10px auto 22px;
+    animation: spin 0.9s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .big-ok {
+    width: 72px; height: 72px;
+    border-radius: 50%;
+    background: #2f9e44;
+    color: #fff;
+    margin: 4px auto 18px;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .big-ok svg { width: 40px; height: 40px; }
+  .big-err { background: #e03131; }
+  .note { background: #fff9db; border: 1px solid #ffe066; border-radius: 10px; padding: 10px 14px; color: #5c4400; font-size: 13.5px; line-height: 1.45; margin-top: 12px; text-align: left; white-space: pre-line; }
+  .err-text { white-space: pre-line; color: #b00020; font-weight: 600; }
+  ul.tips { text-align: left; margin: 0; padding-left: 20px; line-height: 1.6; color: #444; }
+  .code-box { display: flex; align-items: center; gap: 12px; margin: 10px 0 4px; }
+  .code {
+    flex: 1;
+    font: 700 24px/1.2 Consolas, "Cascadia Mono", monospace;
+    letter-spacing: 2px;
+    text-align: center;
+    background: #f8f9fa;
+    border: 1px dashed #adb5bd;
+    border-radius: 10px;
+    padding: 12px;
+    user-select: all;
+  }
+  .contact { font-weight: 700; color: #1c7ed6; user-select: all; }
+  textarea {
+    width: 100%;
+    min-height: 74px;
+    margin-top: 8px;
+    font: 13px/1.4 Consolas, "Cascadia Mono", monospace;
+    border: 1px solid #ced4da;
+    border-radius: 9px;
+    padding: 10px;
+    resize: none;
+    word-break: break-all;
+    user-select: text;
+  }
+  textarea:focus { outline: 3px solid rgba(47, 158, 68, 0.3); border-color: #2f9e44; }
+  .field-err { color: #c92a2a; font-weight: 600; font-size: 13.5px; margin: 6px 0 0; white-space: pre-line; }
+  .privacy { color: #868e96; font-size: 12.5px; line-height: 1.45; margin: 12px 2px 0; }
+  .ok-line { color: #2b8a3e; font-weight: 600; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+  <header>
+    <img src="{{LOGO}}" alt="" />
+    <div>
+      <h1>TicketTwirling</h1>
+      <p>Point de vente du Twirling Club Belfortain</p>
+    </div>
+    <span class="ver">Version {{VERSION}}</span>
+  </header>
+
+  <!-- 1. Recherche -->
+  <main id="v-loading" class="center">
+    <div class="spinner"></div>
+    <p class="lead">Préparation de l'installation…</p>
+  </main>
+
+  <!-- 1 bis. Licence -->
+  <main id="v-licence" hidden>
+    <h2>Activer TicketTwirling</h2>
+    <p class="lead">TicketTwirling est réservé aux clubs autorisés. Pour obtenir une clé d'activation, écrivez à
+      <span class="contact" id="contact"></span> en indiquant le code de ce PC :</p>
+    <div class="card">
+      <div class="code-box">
+        <div class="code" id="machine-code"></div>
+        <button id="b-copy">Copier</button>
+      </div>
+      <button id="b-mail" style="margin-top:10px">✉️ Écrire l'e-mail de demande</button>
+    </div>
+    <div class="card">
+      <strong>Clé d'activation reçue</strong>
+      <textarea id="key" spellcheck="false" placeholder="Collez ici la clé reçue par e-mail (elle commence par TT-)"></textarea>
+      <p class="field-err" id="key-err" hidden></p>
+    </div>
+    <p class="privacy">À l'activation et à l'installation, ces informations sont transmises au Twirling Club Belfortain :
+      nom de la licence, code PC, nom du PC, utilisateur Windows et version de Windows. Aucune vente ni aucun compte.</p>
+  </main>
+
+  <!-- 1 ter. Activé (lancement sans installateur) -->
+  <main id="v-activated" class="center" hidden>
+    <div class="big-ok"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></div>
+    <h2>TicketTwirling est activé</h2>
+    <p class="lead" id="activated-lead"></p>
+  </main>
+
+  <!-- 2. Choix -->
+  <main id="v-choose" hidden>
+    <h2 id="title">Installer TicketTwirling sur ce PC</h2>
+    <p class="lead" id="lead">Le programme s'installe pour votre compte Windows, sans droits administrateur.</p>
+
+    <div class="card">
+      <div class="row">
+        <span class="ico"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M4 4h16v12H4zm-2 14h20v2H2z"/></svg></span>
+        <div><strong>Programme</strong><small id="program-dir"></small></div>
+      </div>
+      <div class="row">
+        <span class="ico blue"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M12 3C7 3 3 4.8 3 7v10c0 2.2 4 4 9 4s9-1.8 9-4V7c0-2.2-4-4-9-4zm0 2c4.4 0 7 1.4 7 2s-2.6 2-7 2-7-1.4-7-2 2.6-2 7-2zm7 12c0 .6-2.6 2-7 2s-7-1.4-7-2v-2.3c1.6.8 4.2 1.3 7 1.3s5.4-.5 7-1.3zm0-5c0 .6-2.6 2-7 2s-7-1.4-7-2V9.7C6.6 10.5 9.2 11 12 11s5.4-.5 7-1.3z"/></svg></span>
+        <div><strong>Vos données (ventes, produits, comptes, images)</strong><small id="data-dir"></small><small class="wrap" id="data-info"></small></div>
+      </div>
+    </div>
+
+    <div class="card found" id="found-card" hidden>
+      <label class="check">
+        <input type="checkbox" id="import" checked />
+        <div>
+          <strong>Reprendre les ventes déjà faites sur ce PC</strong>
+          <small class="wrap" id="found-info"></small>
+          <small id="found-path"></small>
+          <small class="wrap">Elles sont copiées : l'ancien dossier n'est pas modifié.</small>
+        </div>
+      </label>
+    </div>
+
+    <div class="card">
+      <div class="row">
+        <span class="ico orange"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M7 14a2 2 0 1 1 0-4 2 2 0 0 1 0 4zm5.6-4A6 6 0 1 0 12.6 14H16v4h4v-4h2v-4z"/></svg></span>
+        <div><strong>Licence</strong><small class="wrap ok-line" id="licence-line"></small></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <label class="check">
+        <input type="checkbox" id="desktop" checked />
+        <div>
+          <strong>Créer un raccourci sur le Bureau</strong>
+          <small class="wrap">Un raccourci est aussi ajouté au menu Démarrer.</small>
+        </div>
+      </label>
+    </div>
+    <p class="privacy">À l'installation, ces informations sont transmises au Twirling Club Belfortain :
+      nom de la licence, code PC, nom du PC, utilisateur Windows et version de Windows. Aucune vente ni aucun compte.</p>
+  </main>
+
+  <!-- 3. Installation -->
+  <main id="v-working" class="center" hidden>
+    <div class="spinner"></div>
+    <h2>Installation en cours…</h2>
+    <p class="lead">Copie du programme, de vos données et création des raccourcis.</p>
+  </main>
+
+  <!-- 4. Terminé -->
+  <main id="v-done" class="center" hidden>
+    <div class="big-ok"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M9 16.2 4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4z"/></svg></div>
+    <h2 id="done-title">TicketTwirling est installé</h2>
+    <p class="lead" id="done-lead"></p>
+    <ul class="tips" id="done-tips"></ul>
+    <div class="note" id="done-note" hidden></div>
+  </main>
+
+  <!-- 5. Erreur -->
+  <main id="v-error" class="center" hidden>
+    <div class="big-ok big-err"><svg viewBox="0 0 24 24" fill="currentColor"><path d="M11 7h2v7h-2zm0 9h2v2h-2zM1 21h22L12 2z"/></svg></div>
+    <h2>L'installation n'a pas pu se terminer</h2>
+    <p class="err-text" id="err-text"></p>
+    <p class="lead">Rien n'a été effacé : vos données sont intactes.</p>
+  </main>
+
+  <footer>
+    <button id="b-cancel">Annuler</button>
+    <button id="b-activate" class="primary" hidden>Activer</button>
+    <button id="b-install" class="primary" hidden>Installer</button>
+    <button id="b-retry" class="primary" hidden>Réessayer</button>
+    <button id="b-close" hidden>Fermer</button>
+    <button id="b-open" class="primary" hidden>Ouvrir TicketTwirling</button>
+  </footer>
+
+<script>
+  const $ = (id) => document.getElementById(id);
+  const send = (msg) => window.ipc.postMessage(JSON.stringify(msg));
+  const plural = (n, w) => `${n} ${w}${n > 1 ? "s" : ""}`;
+  let st = null;
+  let key = null; // clé tapée (installation)
+
+  function view(name, buttons) {
+    for (const v of ["loading", "licence", "activated", "choose", "working", "done", "error"]) $("v-" + v).hidden = v !== name;
+    for (const b of ["cancel", "activate", "install", "retry", "close", "open"]) $("b-" + b).hidden = !buttons.includes(b);
+  }
+
+  function showChoose() {
+    $("licence-line").textContent = "Activée au nom de : " + st.licence;
+    view("choose", ["cancel", "install"]);
+    $("b-install").focus();
+  }
+
+  window.tt = {
+    state(s) {
+      st = s;
+      $("machine-code").textContent = s.machine_code;
+      $("contact").textContent = s.contact;
+      if (s.mode === "activate") {
+        view("licence", ["cancel", "activate"]);
+        $("key").focus();
+        return;
+      }
+      $("program-dir").textContent = s.program_dir;
+      $("data-dir").textContent = s.data_dir;
+      if (s.installed !== null) {
+        $("title").textContent = "Mettre à jour TicketTwirling";
+        $("lead").textContent = `La version ${s.installed || "installée"} sera remplacée par la version ${s.version}. Vos ventes, produits et réglages sont conservés.`;
+        $("b-install").textContent = "Mettre à jour";
+      }
+      $("data-info").textContent = s.data
+        ? `Déjà là : ${plural(s.data.sales, "vente")}, ${plural(s.data.products, "produit")}. Elles sont gardées telles quelles.`
+        : "";
+      if (s.found) {
+        $("found-card").hidden = false;
+        $("found-info").textContent = `${plural(s.found.sales, "vente")}, ${plural(s.found.products, "produit")}, ${plural(s.found.users, "compte")}, trouvés dans :`;
+        $("found-path").textContent = s.found.path;
+      }
+      if (s.licence) showChoose();
+      else { view("licence", ["cancel", "activate"]); $("key").focus(); }
+    },
+    licenceOk(holder) {
+      $("b-activate").disabled = false;
+      if (st.mode === "activate") {
+        $("activated-lead").textContent = "Licence au nom de : " + holder;
+        view("activated", ["close", "open"]);
+        $("b-open").focus();
+        return;
+      }
+      key = $("key").value.trim();
+      st.licence = holder;
+      showChoose();
+    },
+    licenceError(msg) {
+      $("b-activate").disabled = false;
+      $("key-err").textContent = msg;
+      $("key-err").hidden = false;
+    },
+    done(r) {
+      const updated = st && st.installed !== null;
+      $("done-title").textContent = updated ? "TicketTwirling est à jour" : "TicketTwirling est installé";
+      $("done-lead").textContent = r.imported
+        ? `${plural(r.imported.sales, "vente")} et ${plural(r.imported.products, "produit")} ont été repris.`
+        : updated ? "Vos données sont conservées." : "";
+      const tips = [
+        "Ouvrez-le avec l'icône TicketTwirling du Bureau ou du menu Démarrer.",
+        "Pour une nouvelle version : relancez simplement le nouvel installateur.",
+      ];
+      $("done-tips").innerHTML = "";
+      for (const t of tips) { const li = document.createElement("li"); li.textContent = t; $("done-tips").appendChild(li); }
+      const notes = [...(r.warnings || [])];
+      if (r.imported) notes.unshift(`L'ancien dossier (${r.imported.from.replace(/\\backend$/i, "")}) n'est plus utilisé : servez-vous désormais du raccourci, sinon les ventes seraient partagées entre deux endroits.`);
+      $("done-note").hidden = !notes.length;
+      $("done-note").textContent = notes.join("\n");
+      view("done", ["close", "open"]);
+      $("b-open").focus();
+    },
+    error(msg) {
+      $("err-text").textContent = msg;
+      view("error", ["cancel", "retry"]);
+    },
+  };
+
+  function install() {
+    view("working", []);
+    send({
+      cmd: "install",
+      desktop: $("desktop").checked,
+      import: st && st.found && $("import").checked ? st.found.path : null,
+      key,
+      licence_from: key ? null : st.licence_from,
+    });
+  }
+  $("b-activate").onclick = () => {
+    const k = $("key").value.trim();
+    if (!k) { tt.licenceError("Collez d'abord la clé reçue par e-mail."); return; }
+    $("key-err").hidden = true;
+    $("b-activate").disabled = true;
+    send({ cmd: "licence", key: k });
+  };
+  $("key").addEventListener("input", () => ($("key-err").hidden = true));
+  $("b-mail").onclick = () => send({ cmd: "mail" });
+  $("b-copy").onclick = () => {
+    const range = document.createRange();
+    range.selectNodeContents($("machine-code"));
+    const sel = getSelection(); sel.removeAllRanges(); sel.addRange(range);
+    document.execCommand("copy");
+    sel.removeAllRanges();
+    $("b-copy").textContent = "Copié ✓";
+    setTimeout(() => ($("b-copy").textContent = "Copier"), 1500);
+  };
+  $("b-install").onclick = install;
+  $("b-retry").onclick = install;
+  $("b-cancel").onclick = () => send({ cmd: "close" });
+  $("b-close").onclick = () => send({ cmd: "close" });
+  $("b-open").onclick = () => send({ cmd: "launch" });
+  document.addEventListener("contextmenu", (e) => e.preventDefault());
+  send({ cmd: "ready" });
+</script>
+</body>
+</html>

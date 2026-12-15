@@ -119,7 +119,13 @@ mod imp {
 
     /// Inscrit (ou met à jour) l'application dans « Programmes et fonctionnalités ».
     pub fn register(data_dir: &Path) {
-        let Ok(exe) = std::env::current_exe() else { return };
+        if let Ok(exe) = std::env::current_exe() {
+            register_at(&exe, data_dir);
+        }
+    }
+
+    /// Inscription pour un programme donné (l'installateur inscrit la copie installée).
+    pub fn register_at(exe: &Path, data_dir: &Path) {
         let Some(key) = Key::create() else { return };
         let exe_s = exe.display().to_string();
         let dir = exe.parent().map(|p| p.display().to_string()).unwrap_or_default();
@@ -131,7 +137,7 @@ mod imp {
         key.set_str("UninstallString", &format!("\"{exe_s}\" --uninstall"));
         key.set_str("QuietUninstallString", &format!("\"{exe_s}\" --uninstall"));
         key.set_str("Comments", "Point de vente (caisse) du Twirling Club Belfortain");
-        key.set_dword("EstimatedSize", size_kb(&exe, data_dir));
+        key.set_dword("EstimatedSize", size_kb(exe, data_dir));
         key.set_dword("NoModify", 1);
         key.set_dword("NoRepair", 1);
         if !key.has("InstallDate") {
@@ -139,19 +145,27 @@ mod imp {
         }
     }
 
+    /// Réglages d'affichage de la fenêtre (seulement eux : le dossier voisin
+    /// « Données » de la version installée contient les ventes).
     fn webview_dir() -> Option<PathBuf> {
-        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("TicketTwirling"))
+        std::env::var_os("LOCALAPPDATA").map(|d| PathBuf::from(d).join("TicketTwirling").join("WebView2"))
     }
 
     /// Supprime le programme quelques secondes après la fin de ce processus
     /// (un programme en cours d'exécution ne peut pas s'effacer lui-même).
-    fn delete_exe_later(exe: &Path) {
+    /// Version installée : son dossier de programme part aussi (jamais les données).
+    fn delete_exe_later(exe: &Path, installed: bool) {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let _ = std::process::Command::new("cmd")
-            .raw_arg(format!("/c ping 127.0.0.1 -n 3 >nul & del /f /q \"{}\"", exe.display()))
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn();
+        let mut cmd = format!("/c ping 127.0.0.1 -n 3 >nul & del /f /q \"{}\"", exe.display());
+        if let (true, Some(dir)) = (installed, exe.parent()) {
+            for f in [crate::setup::DATA_MARKER, "TicketTwirling.ancien.exe", "TicketTwirling.nouveau.exe"] {
+                cmd.push_str(&format!(" & del /f /q \"{}\"", dir.join(f).display()));
+            }
+            // rmdir sans /s : ne supprime le dossier que s'il est vide.
+            cmd.push_str(&format!(" & rmdir \"{}\"", dir.display()));
+        }
+        let _ = std::process::Command::new("cmd").raw_arg(cmd).creation_flags(CREATE_NO_WINDOW).spawn();
     }
 
     /// `TicketTwirling.exe --uninstall` (bouton « Désinstaller » de Windows).
@@ -200,8 +214,11 @@ mod imp {
             let _ = std::fs::remove_dir_all(d);
         }
         if delete_program {
+            // Raccourcis retirés avec le programme (gardés si on garde le programme).
+            crate::setup::remove_shortcuts();
             if let Some(e) = &exe {
-                delete_exe_later(e);
+                let installed = e.parent().is_some_and(|d| crate::setup::installed_data_dir(d).is_some());
+                delete_exe_later(e, installed);
             }
         }
         winui::info_box(&format!(
@@ -214,6 +231,7 @@ mod imp {
 #[cfg(not(windows))]
 mod imp {
     pub fn register(_data_dir: &std::path::Path) {}
+    pub fn register_at(_exe: &std::path::Path, _data_dir: &std::path::Path) {}
     pub fn uninstall(_data_dir: &std::path::Path) {}
 }
 

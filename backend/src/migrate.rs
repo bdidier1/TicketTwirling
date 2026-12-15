@@ -31,15 +31,15 @@ fn backup_once(cfg: &Config) {
 }
 
 /// Résumé d'une base d'une ancienne version (None si ce n'en est pas une).
-struct Found {
-    backend: PathBuf,
-    sales: i64,
-    products: i64,
-    users: i64,
+pub struct Found {
+    pub backend: PathBuf,
+    pub sales: i64,
+    pub products: i64,
+    pub users: i64,
     modified: std::time::SystemTime,
 }
 
-fn inspect(backend: &Path) -> Option<Found> {
+pub fn inspect(backend: &Path) -> Option<Found> {
     let db = backend.join("pos.db");
     let meta = std::fs::metadata(&db).ok()?;
     let conn = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
@@ -83,7 +83,7 @@ fn search_roots(data_dir: &Path) -> Vec<PathBuf> {
 }
 
 /// Cherche `…/backend/pos.db` jusqu'à 3 niveaux sous chaque dossier.
-fn find_old_versions(data_dir: &Path) -> Vec<Found> {
+pub fn find_old_versions(data_dir: &Path) -> Vec<Found> {
     fn walk(dir: &Path, depth: u32, out: &mut Vec<PathBuf>, budget: &mut u32) {
         if depth == 0 || *budget == 0 {
             return;
@@ -146,14 +146,29 @@ fn copy_dir_files(from: &Path, to: &Path) -> std::io::Result<usize> {
 
 /// Copie les données d'une ancienne version (l'original n'est pas modifié).
 fn import(from: &Path, cfg: &Config) -> Result<(), String> {
+    import_files(from, &cfg.data_dir, &cfg.db_path, &cfg.uploads_dir)
+}
+
+/// Même copie vers le dossier de données d'une version installée (installateur).
+/// En cas d'échec, rien de partiel ne reste : la base copiée est retirée.
+pub fn import_to(from: &Path, data_dir: &Path) -> Result<(), String> {
+    let db = data_dir.join("pos.db");
+    let r = import_files(from, data_dir, &db, &data_dir.join("uploads"));
+    if r.is_err() {
+        let _ = std::fs::remove_file(&db);
+    }
+    r
+}
+
+fn import_files(from: &Path, data_dir: &Path, db_path: &Path, uploads_dir: &Path) -> Result<(), String> {
     let err = |e: std::io::Error| e.to_string();
-    std::fs::create_dir_all(&cfg.data_dir).map_err(err)?;
-    std::fs::copy(from.join("pos.db"), &cfg.db_path).map_err(err)?;
+    std::fs::create_dir_all(data_dir).map_err(err)?;
+    std::fs::copy(from.join("pos.db"), db_path).map_err(err)?;
     // Journal SQLite éventuel (base laissée ouverte par l'ancien serveur).
     for ext in ["-wal", "-shm"] {
         let src = from.join(format!("pos.db{ext}"));
         if src.is_file() {
-            let mut dest = cfg.db_path.clone().into_os_string();
+            let mut dest = db_path.to_path_buf().into_os_string();
             dest.push(ext);
             std::fs::copy(src, PathBuf::from(dest)).map_err(err)?;
         }
@@ -161,13 +176,17 @@ fn import(from: &Path, cfg: &Config) -> Result<(), String> {
     // Même secret de signature : les comptes et sessions restent valides.
     let secret = from.join(".jwt_secret");
     if secret.is_file() {
-        std::fs::copy(secret, cfg.data_dir.join(".jwt_secret")).map_err(err)?;
+        std::fs::copy(secret, data_dir.join(".jwt_secret")).map_err(err)?;
     }
-    let env = from.join(".env");
-    if env.is_file() && !cfg.data_dir.join(".env").exists() {
-        std::fs::copy(env, cfg.data_dir.join(".env")).map_err(err)?;
+    // Réglages de ce PC : configuration, caisse principale/secondaire,
+    // imprimante, clé de la saisie vocale.
+    for name in [".env", "caisse.json", "imprimante-caisse.json", "cle-gemini.txt", crate::licence::FILE] {
+        let src = from.join(name);
+        if src.is_file() && !data_dir.join(name).exists() {
+            std::fs::copy(src, data_dir.join(name)).map_err(err)?;
+        }
     }
-    copy_dir_files(&from.join("uploads"), &cfg.uploads_dir).map_err(err)?;
+    copy_dir_files(&from.join("uploads"), uploads_dir).map_err(err)?;
     Ok(())
 }
 

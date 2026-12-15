@@ -76,14 +76,19 @@ fn logo(size: u32) -> Option<image::RgbaImage> {
     Some(square)
 }
 
-fn window_icon() -> Option<Icon> {
+pub(crate) fn window_icon() -> Option<Icon> {
     let img = logo(64)?;
     Icon::from_rgba(img.into_raw(), 64, 64).ok()
 }
 
 fn logo_data_uri() -> String {
+    logo_data_uri_sized(32)
+}
+
+/// Logo du club en image intégrée (installateur : plus grand).
+pub(crate) fn logo_data_uri_sized(size: u32) -> String {
     let mut png = Vec::new();
-    if let Some(img) = logo(32) {
+    if let Some(img) = logo(size) {
         let _ = img.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png);
     }
     format!("data:image/png;base64,{}", base64::engine::general_purpose::STANDARD.encode(png))

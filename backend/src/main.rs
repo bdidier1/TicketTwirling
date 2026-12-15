@@ -20,6 +20,9 @@ mod gui;
 mod install;
 mod migrate;
 mod qr;
+mod licence;
+mod notify;
+mod setup;
 mod update;
 mod util;
 mod validate;
@@ -480,6 +483,36 @@ fn main() {
         return;
     }
 
+    // Création d'une clé d'activation (réservé à l'auteur : demande la clé privée).
+    //   --generer-licence <cle-privee.txt> <CODE-PC> <Nom du titulaire>
+    if let Some(pos) = args.iter().position(|a| a == "--generer-licence") {
+        winui::attach_console();
+        let private = args.get(pos + 1).map(std::path::PathBuf::from).unwrap_or_default();
+        let code = args.get(pos + 2).cloned().unwrap_or_default();
+        let holder = args.iter().skip(pos + 3).cloned().collect::<Vec<_>>().join(" ");
+        match licence::generate(&private, &code, &holder) {
+            Ok(key) => println!("{key}"),
+            Err(e) => {
+                eprintln!("ERREUR : {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+    // Code PC de cette machine (à envoyer pour obtenir une clé).
+    if args.iter().any(|a| a == "--code-pc") {
+        winui::attach_console();
+        println!("{}", licence::machine_code());
+        return;
+    }
+
+    // Installateur (« Installer-TicketTwirling.exe » ou --installer).
+    if setup::is_installer(&args) {
+        WINDOWED.store(true, Ordering::Relaxed);
+        setup::run();
+        return;
+    }
+
     // Bouton « Désinstaller » de « Programmes et fonctionnalités ».
     if args.iter().any(|a| a == "--uninstall") {
         WINDOWED.store(true, Ordering::Relaxed);
@@ -509,6 +542,28 @@ fn main() {
             std::thread::sleep(Duration::from_secs(3));
         }
     });
+    // Licence : chaque PC doit être activé avec une clé.
+    let licence_dir = config::data_dir(&args);
+    if licence::holder(&licence_dir).is_none() {
+        if !windowed {
+            winui::attach_console();
+            fail(&format!(
+                "Ce PC n'a pas de licence TicketTwirling (code PC : {}).\n\
+                 Ouvrez TicketTwirling une fois avec sa fenêtre pour l'activer, ou écrivez à {}.",
+                licence::machine_code(),
+                licence::CONTACT
+            ));
+        }
+        // Une fenêtre déjà ouverte (activée) : on la ramène simplement.
+        if !winui::app_is_open() {
+            if setup::activate(&licence_dir) {
+                if let Ok(me) = std::env::current_exe() {
+                    let _ = std::process::Command::new(me).args(&args[1..]).spawn();
+                }
+            }
+            return;
+        }
+    }
     if windowed {
         // Visible dans « Programmes et fonctionnalités » (mis à jour à chaque ouverture).
         if !cfg!(debug_assertions) {

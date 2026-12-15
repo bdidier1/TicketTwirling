@@ -17,7 +17,26 @@ L'application tourne en local sur un PC, sans Internet, et s'utilise aussi depui
 
 ## Lancer l'application
 
-### Sous Windows (le plus simple)
+### Installer sur un PC (recommandé)
+
+Copiez **`Installer-TicketTwirling.exe`** sur le PC (clé USB ou téléchargement depuis les Releases GitHub), double-cliquez dessus, puis cliquez sur **« Installer »**. Pas besoin de droits administrateur.
+
+- Le programme va dans `%LOCALAPPDATA%\Programs\TicketTwirling`, avec un raccourci sur le Bureau et dans le menu Démarrer.
+- Les données (ventes, produits, comptes, images, réglages) sont rangées **à part**, dans `%LOCALAPPDATA%\TicketTwirling\Données` : une mise à jour ou une désinstallation n'y touche jamais.
+- Si TicketTwirling a déjà servi sur ce PC (dossier `backend/` d'une copie simple), l'installateur propose de **reprendre ces ventes**. Elles sont copiées et l'ancien dossier reste intact.
+- **Mettre à jour** : relancez un installateur plus récent (ou utilisez le bouton « Mettre à jour » de l'application).
+
+Windows peut afficher « Windows a protégé votre ordinateur » (programme non signé) : cliquez sur **Informations complémentaires**, puis **Exécuter quand même**.
+
+### Licence (clé d'activation)
+
+Chaque PC doit être activé. Sans licence, l'installateur et l'application affichent le **code PC** (par exemple `9MWV-QP78-PMKN-M3ZD`) et demandent d'écrire à baptiste.didier@proton.me pour obtenir une clé. Une clé ne fonctionne que sur le PC dont le code a servi à la créer ; elle est rangée dans `licence.txt`, avec les données, et reste valable après une mise à jour ou une réinstallation. Si Windows est réinstallé, le code PC change : il faut une nouvelle clé.
+
+**Créer une clé** (réservé à l'auteur) : double-cliquez sur `Generer-Licence.bat`, saisissez le code PC reçu et le nom du club. La clé est copiée dans le presse-papiers et notée dans `licences-emises.txt`. Ce script a besoin de `licence-cle-privee.txt` : ce fichier n'est jamais publié (ignoré par git) et doit être sauvegardé à l'abri, car sans lui aucune nouvelle clé ne peut être créée.
+
+**Notifications Discord** : à chaque installation, mise à jour, activation ou ouverture sans licence, un message est envoyé dans un salon Discord avec le nom de la licence, le code PC, le nom du PC, l'utilisateur Windows et la version de Windows (ces informations sont annoncées à l'écran). L'adresse du salon est lue à la compilation dans `discord-webhook.txt` (ignoré par git) ; sans ce fichier, aucune notification n'est envoyée.
+
+### Sans installation (copie simple)
 
 Double-cliquez sur **`Lancer-POS.bat`** (ou directement sur **`TicketTwirling.exe`**), puis acceptez l'autorisation du pare-feu la première fois. L'application s'ouvre dans sa propre fenêtre. À la première connexion, cliquez sur **« Créer un compte admin »**.
 

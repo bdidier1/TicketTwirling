@@ -34,7 +34,9 @@ cargo build --release
 if errorlevel 1 ( popd & goto :fatal )
 popd
 
-echo [3/3] Copie de TicketTwirling.exe...
+echo [3/3] Copie de TicketTwirling.exe et de l'installateur...
+:: Meme programme : nomme ainsi, il installe l'application sur un PC.
+copy /y "%~dp0backend\target\release\TicketTwirling.exe" "%~dp0Installer-TicketTwirling.exe" >nul
 copy /y "%~dp0backend\target\release\TicketTwirling.exe" "%~dp0TicketTwirling.exe" >nul
 if errorlevel 1 (
     echo ERREUR : copie impossible. L'application est peut-etre encore ouverte : fermez-la.
@@ -42,7 +44,7 @@ if errorlevel 1 (
 )
 
 echo.
-echo Termine : TicketTwirling.exe est a jour.
+echo Termine : TicketTwirling.exe et Installer-TicketTwirling.exe sont a jour.
 if /i not "%~1"=="nopause" pause
 exit /b 0
 

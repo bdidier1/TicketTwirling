@@ -47,7 +47,7 @@ fn hidden(cmd: &mut Command) -> &mut Command {
 }
 
 /// curl.exe est fourni par Windows 10 et 11 (connexion HTTPS de Windows).
-fn curl() -> PathBuf {
+pub(crate) fn curl() -> PathBuf {
     std::env::var_os("SystemRoot")
         .map(|r| PathBuf::from(r).join("System32").join("curl.exe"))
         .filter(|p| p.is_file())
@@ -227,7 +227,7 @@ pub fn download(rel: &Release, progress: &dyn Fn(u32)) -> Result<PathBuf, String
 }
 
 /// Lance `exe --version` (au plus 20 s) et renvoie ce qu'il annonce.
-fn run_version(exe: &Path) -> Result<String, String> {
+pub(crate) fn run_version(exe: &Path) -> Result<String, String> {
     let mut child = hidden(Command::new(exe).arg("--version").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()))
         .spawn()
         .map_err(|e| e.to_string())?;

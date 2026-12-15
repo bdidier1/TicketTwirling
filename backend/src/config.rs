@@ -64,6 +64,11 @@ pub fn data_dir(args: &[String]) -> PathBuf {
         .ok()
         .and_then(|p| p.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| PathBuf::from("."));
+    // Version installée (installateur) : les données sont rangées à part du
+    // programme, dans le dossier noté à côté de l'exe.
+    if let Some(dir) = crate::setup::installed_data_dir(&exe_dir) {
+        return dir;
+    }
     let backend = exe_dir.join("backend");
     if backend.is_dir() {
         backend

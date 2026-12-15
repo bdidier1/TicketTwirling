@@ -102,6 +102,25 @@ fn main() {
     code.push_str("];\n");
     fs::write(out_dir.join("ui_files.rs"), code).unwrap();
     app_icon();
+    discord_webhook();
+}
+
+/// Salon Discord des notifications : lu dans `discord-webhook.txt` (ignoré par
+/// git, jamais publié). Sans ce fichier, l'exe n'envoie aucune notification.
+fn discord_webhook() {
+    let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
+    let file = manifest.join("..").join("discord-webhook.txt");
+    println!("cargo:rerun-if-changed={}", file.display());
+    // Tests : TT_WEBHOOK_TEST=http://127.0.0.1:PORT/ au moment de compiler (jamais
+    // lu par l'exe une fois construit).
+    println!("cargo:rerun-if-env-changed=TT_WEBHOOK_TEST");
+    let test = std::env::var("TT_WEBHOOK_TEST").ok().filter(|u| u.starts_with("http://127.0.0.1:"));
+    let url = test.unwrap_or_else(|| fs::read_to_string(&file).unwrap_or_default());
+    let url = url.trim();
+    let allowed = url.starts_with("https://discord.com/api/webhooks/") || url.starts_with("http://127.0.0.1:");
+    if allowed && !url.contains(char::is_whitespace) {
+        println!("cargo:rustc-env=TT_DISCORD_WEBHOOK={url}");
+    }
 }
 
 /// Icône de l'application (fichier .exe, barre des tâches) : le logo du club,

@@ -4,7 +4,8 @@ title Publier une nouvelle version de TicketTwirling
 cd /d "%~dp0"
 
 :: ===========================================================================
-::  Publie TicketTwirling.exe sur GitHub (section « Releases »).
+::  Publie TicketTwirling.exe et Installer-TicketTwirling.exe sur GitHub
+::  (section « Releases »).
 ::  Ensuite, sur chaque PC, le bouton « Mettre a jour » de l'application
 ::  l'installe en gardant les donnees du PC.
 ::
@@ -62,7 +63,7 @@ if not "%BUILT%"=="%VERSION%" (
 )
 
 echo Publication sur GitHub...
-gh release create "v%VERSION%" "%~dp0TicketTwirling.exe" --repo %REPO% --title "TicketTwirling %VERSION%" --notes "%NOTES%"
+gh release create "v%VERSION%" "%~dp0TicketTwirling.exe" "%~dp0Installer-TicketTwirling.exe" --repo %REPO% --title "TicketTwirling %VERSION%" --notes "%NOTES%"
 if errorlevel 1 goto :fatal
 
 echo.

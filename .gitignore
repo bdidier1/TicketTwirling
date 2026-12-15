@@ -11,6 +11,7 @@ pos.db
 backend/target/
 # L'exe se distribue par les Releases GitHub (Publier.bat), pas dans le code
 /TicketTwirling.exe
+/Installer-TicketTwirling.exe
 # Ancienne version gardée le temps de fermer l'application
 TicketTwirling.ancien.exe
 # Copies de securite des donnees (faites par l'application)
@@ -20,3 +21,9 @@ backend/sauvegardes/
 caisse.json
 imprimante-caisse.json
 cle-gemini.txt
+
+# Licences et notifications : secrets de l auteur, jamais publies
+licence-cle-privee.txt
+licences-emises.txt
+discord-webhook.txt
+licence.txt
