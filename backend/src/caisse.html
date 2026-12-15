@@ -130,11 +130,12 @@
     const host = (state.principale || "").replace("http://", "");
     $("state").classList.toggle("off", second && !state.connecte);
     renderPostes();
+    const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", "\"": "&quot;" })[c]);
     $("state-text").innerHTML = second
       ? (state.connecte
-          ? `<b>Caisse secondaire</b>, connectée à la caisse principale <code>${host}</code>.`
-          : `<b>Caisse secondaire</b> : la caisse principale <code>${host}</code> ne répond pas. Vérifiez qu'elle est allumée, TicketTwirling ouvert, sur le même réseau.`)
-      : `<b>Caisse principale</b> (${state.nom}) : ce PC garde la base de données.`;
+          ? `<b>Caisse secondaire</b>, connectée à la caisse principale <code>${esc(host)}</code>.`
+          : `<b>Caisse secondaire</b> : la caisse principale <code>${esc(host)}</code> ne répond pas. Vérifiez qu'elle est allumée, TicketTwirling ouvert, sur le même réseau.`)
+      : `<b>Caisse principale</b> (${esc(state.nom)}) : ce PC garde la base de données.`;
   }
 
   function renderPostes() {

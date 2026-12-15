@@ -48,7 +48,7 @@
         </h2>
         <div style="display:flex;gap:0.5rem;flex-wrap:wrap">
           <button
-            v-if="canVoice"
+            v-if="canVoice && opt('voice')"
             class="secondary voice-btn voice-btn--products"
             :disabled="!eventStore.currentEventId"
             title="Créer de nouveaux produits en les dictant (nom, prix, stock) : aperçu avant de créer"
@@ -85,7 +85,11 @@
 
       <!-- Liste produits (lignes adaptées à tous les écrans) -->
       <div class="product-list">
-        <div v-for="product in filteredProducts" :key="product.id" class="product-row">
+        <div
+          v-for="product in filteredProducts"
+          :key="product.id"
+          :class="['product-row', { 'product-row--low': stockLevel(product) === 'low', 'product-row--out': stockLevel(product) === 'out' }]"
+        >
           <img
             v-if="product.image_url"
             :src="resolveImageUrl(product.image_url)"
@@ -100,10 +104,13 @@
             <div class="product-name">{{ product.name }}</div>
             <div class="product-meta">
               <span class="product-price">{{ toCurrency(product.price) }}</span>
-              <span
-                class="product-stock"
-                :style="{ color: product.stock_quantity <= 0 ? '#b00020' : product.stock_quantity <= 3 ? '#c89500' : '#2f9e44' }"
-              >
+              <span v-if="stockLevel(product) === 'out'" class="stock-alert stock-alert--out">
+                <v-icon size="13">mdi-close-octagon</v-icon> Épuisé
+              </span>
+              <span v-else-if="stockLevel(product) === 'low'" class="stock-alert stock-alert--low" title="Stock bas : pensez à réapprovisionner">
+                <v-icon size="13">mdi-alert</v-icon> Plus que {{ product.stock_quantity }}
+              </span>
+              <span v-else class="product-stock" style="color:#2f9e44">
                 <v-icon size="13">mdi-package-variant</v-icon> {{ product.stock_quantity }} en stock
               </span>
               <span v-if="product.has_deposit" class="deposit-tag">
@@ -122,6 +129,7 @@
               Ajouter
             </button>
             <button
+              v-if="opt('offer')"
               class="btn-gift add-btn"
               :disabled="product.stock_quantity <= 0"
               title="Offrir (0 €, décompté du stock)"
@@ -155,7 +163,9 @@
         :busy="busy"
         @remove="store.removeLine"
         @change-qty="onChangeQty"
-        :voice="canVoice && !!eventStore.currentEventId"
+        :voice="canVoice && opt('voice') && !!eventStore.currentEventId"
+        :payments="opt('payments')"
+        :cash-change="opt('cash_change')"
         @checkout="checkout"
         @voice="voiceCartOpen = true"
       />
@@ -364,6 +374,7 @@ import {
   setTicketHeader,
 } from "../utils/ticketPrinter";
 import { resolveImageUrl } from "../utils/resolveUrl";
+import { eventOption, ticketLayout } from "../utils/eventOptions";
 import { toCurrency } from "../utils/currency";
 
 const store = usePosStore();
@@ -390,9 +401,20 @@ const filteredProducts = computed(() => {
   return list.filter((p) => p.name.toLowerCase().includes(q));
 });
 
+// Fonctions activées pour l'événement (Paramètres, Événements).
+const opt = (key) => eventOption(eventStore.currentEvent, key);
+
 const productMap = computed(() =>
   Object.fromEntries(products.value.map((p) => [p.id, p]))
 );
+
+// Alerte de stock : seuil réglé sur l'événement (Paramètres, Événements).
+function stockLevel(product) {
+  if (product.stock_quantity <= 0) return "out";
+  if (!opt("low_stock")) return "ok";
+  const threshold = eventStore.currentEvent?.low_stock_threshold ?? 5;
+  return product.stock_quantity <= threshold ? "low" : "ok";
+}
 
 async function loadProducts() {
   if (!eventStore.currentEventId) {
@@ -560,14 +582,7 @@ function onChangeQty(lineKey, quantity) {
 // Applique l'en-tête de ticket personnalisé de l'événement courant.
 function applyTicketHeader() {
   const ev = currentEvent.value;
-  setTicketHeader(
-    ev
-      ? {
-          logoUrl: ev.logo_url ? resolveImageUrl(ev.logo_url) : null,
-          text: ev.ticket_header_text || "",
-        }
-      : null
-  );
+  setTicketHeader(ticketLayout(ev));
 }
 
 // Change d'événement : chaque événement a son propre panier (on ne le vide pas).
@@ -594,7 +609,7 @@ const printing = ref(false);
 const showPrintHelp = ref(false);
 let lastTicketData = null; // payload du ticket, mémorisé pour éviter un double appel
 
-async function checkout(printMode) {
+async function checkout(printMode, paymentMethod) {
   if (!eventStore.currentEventId) {
     errorMessage.value = "Sélectionnez ou créez un événement avant de vendre.";
     return;
@@ -620,6 +635,7 @@ async function checkout(printMode) {
         quantity: item.quantity,
         free: !!item.free,
       })),
+      payment_method: paymentMethod || null,
     };
     const { data } = await salesApi.checkout(payload);
     lastSaleId.value = data.id;
@@ -862,6 +878,20 @@ onUnmounted(() => {
   border-radius: 10px;
   background: #fff;
 }
+/* Stock bas : bordure et fond orangés, seulement sur le produit concerné. */
+.product-row--low { border-color: #f59f00; background: #fff9eb; box-shadow: inset 4px 0 0 #f59f00; }
+.product-row--out { border-color: #ffc9c9; background: #fff5f5; box-shadow: inset 4px 0 0 #e03131; }
+.stock-alert {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  font-size: 0.8rem;
+  font-weight: 800;
+  border-radius: 999px;
+  padding: 0.05rem 0.5rem;
+}
+.stock-alert--low { background: #f59f00; color: #fff; }
+.stock-alert--out { background: #e03131; color: #fff; }
 
 .product-thumb,
 .product-thumb-placeholder {

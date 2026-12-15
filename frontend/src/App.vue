@@ -22,8 +22,8 @@
             <span v-if="cartCount > 0" class="cart-badge">{{ cartCount }}</span>
             Caisse
           </RouterLink>
-          <RouterLink to="/orders" @click="menuOpen = false">Commandes passées</RouterLink>
-          <RouterLink to="/dashboard" @click="menuOpen = false">Tableau de bord</RouterLink>
+          <RouterLink to="/orders" @click="menuOpen = false">Historique</RouterLink>
+          <RouterLink v-if="statsOn" to="/dashboard" @click="menuOpen = false">Tableau de bord</RouterLink>
 
           <!-- Sélecteur d'événement (à gauche de Paramètres) -->
           <!-- À chaque ouverture : liste et nombre de produits à jour. -->
@@ -89,6 +89,7 @@ import { useAuthStore } from "./stores/authStore";
 import { useEventStore } from "./stores/eventStore";
 import { usePrinterStore } from "./stores/printerStore";
 import { changeTick, startLiveSync } from "./utils/liveSync";
+import { eventOption } from "./utils/eventOptions";
 
 const store = usePosStore();
 const auth = useAuthStore();
@@ -96,6 +97,12 @@ const eventStore = useEventStore();
 const printerStore = usePrinterStore();
 const route = useRoute();
 const router = useRouter();
+
+// Statistiques désactivées pour l'événement : plus de lien, et retour à la caisse.
+const statsOn = computed(() => eventOption(eventStore.currentEvent, "stats"));
+watch(statsOn, (on) => {
+  if (!on && ["dashboard", "product-stats"].includes(route.name)) router.replace("/checkout");
+});
 const menuOpen = ref(false);
 
 const isLoginPage = computed(() => route.meta.public === true);

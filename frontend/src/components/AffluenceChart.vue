@@ -16,6 +16,8 @@ ChartJS.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip)
 const props = defineProps({
   // [{ hour: 14, orders: 12, revenue: "30.00" }]
   points: { type: Array, default: () => [] },
+  // Ce que comptent les barres (« commande », « vendu »…).
+  unit: { type: String, default: "commande" },
 });
 
 const range = computed(() => {
@@ -34,7 +36,7 @@ const chartData = computed(() => {
     labels: range.value.map((h) => `${h}h`),
     datasets: [
       {
-        label: "Commandes",
+        label: props.unit,
         data: values,
         // Plus l'heure est chargée, plus la barre est foncée.
         backgroundColor: values.map((v) => `rgba(240, 140, 0, ${0.3 + 0.7 * (v / max)})`),
@@ -51,7 +53,7 @@ const options = {
   animation: { duration: 300 },
   plugins: {
     legend: { display: false },
-    tooltip: { callbacks: { label: (ctx) => ` ${ctx.parsed.y} commande${ctx.parsed.y > 1 ? "s" : ""}` } },
+    tooltip: { callbacks: { label: (ctx) => ` ${ctx.parsed.y} ${props.unit}${ctx.parsed.y > 1 ? "s" : ""}` } },
   },
   scales: {
     x: { grid: { display: false } },

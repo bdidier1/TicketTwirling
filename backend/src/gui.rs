@@ -316,8 +316,14 @@ pub fn run(launch: Launch) -> Result<(), String> {
             _ => PermissionResponse::Default,
         })
         // Un lien vers une autre adresse s'ouvre dans le navigateur habituel.
+        // Export terminé (Excel, CSV, sauvegarde) : le dossier s'ouvre sur le fichier.
+        .with_download_completed_handler(|_, path, ok| {
+            if let (true, Some(p)) = (ok, path) {
+                let _ = std::process::Command::new("explorer.exe").arg(format!("/select,{}", p.display())).spawn();
+            }
+        })
         .with_navigation_handler(move |url| {
-            if is_internal(&url, port) {
+            if is_internal(&url, port) || url.starts_with("blob:") {
                 true
             } else {
                 winui::open_external(&url);

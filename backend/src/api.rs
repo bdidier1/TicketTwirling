@@ -124,6 +124,10 @@ pub struct Req {
     pub headers: HeaderMap,
     pub query: HashMap<String, String>,
     pub body: Bytes,
+    /// Adresse de l'appareil qui envoie la demande (caisse secondaire comprise).
+    pub peer: std::net::IpAddr,
+    /// Caisse d'où vient la demande (nom du PC), pour l'historique.
+    pub poste: String,
 }
 
 impl Req {
@@ -195,11 +199,16 @@ fn require_auth(app: &App, conn: &Connection, req: &Req) -> Result<User, ApiErro
         return Err(ApiError::unauthorized("Authentification requise.", true));
     }
     let token = header.split_once(' ').map(|(_, t)| t.trim()).unwrap_or("");
-    let Some(sub) = auth::decode_token(&app.cfg.jwt_secret, token) else {
-        return Err(ApiError::unauthorized("Session expiree ou invalide. Reconnectez-vous.", true));
+    let Some((sub, stamp)) = auth::decode_token(&app.cfg.jwt_secret, token) else {
+        return Err(ApiError::unauthorized("Session expirée ou invalide. Reconnectez-vous.", true));
     };
-    find_user_by(conn, "username = ?1", &sub)?
-        .ok_or_else(|| ApiError::unauthorized("Compte introuvable.", false))
+    let user = find_user_by(conn, "username = ?1", &sub)?
+        .ok_or_else(|| ApiError::unauthorized("Compte introuvable.", false))?;
+    // Mot de passe changé depuis : les anciennes sessions ne valent plus rien.
+    if auth::password_stamp(&user.password_hash) != stamp {
+        return Err(ApiError::unauthorized("Session expirée ou invalide. Reconnectez-vous.", true));
+    }
+    Ok(user)
 }
 
 fn require_admin(app: &App, conn: &Connection, req: &Req) -> Result<User, ApiError> {
@@ -252,6 +261,7 @@ pub fn route(app: &App, path: &str, req: &Req) -> Option<ApiResult> {
         ["api", "auth", "login"] => pick!(post => login(app, req)),
         ["api", "auth", "change-password"] => pick!(post => change_password(app, req)),
         ["api", "auth", "me"] => pick!(get => me(app, req)),
+        ["api", "auth", "setup"] => pick!(get => auth_setup(app)),
 
         ["api", "events"] => pick!(get => list_events(app, req), post => create_event(app, req)),
         ["api", "events", id] => pick!(
@@ -271,6 +281,9 @@ pub fn route(app: &App, path: &str, req: &Req) -> Option<ApiResult> {
         ["api", "sales", "checkout"] => pick!(post => checkout(app, req)),
         ["api", "sales", "history"] if get => Some(sales_history(app, req)),
         ["api", "sales", id] => pick!(get => get_sale(app, req, id), delete => delete_sale(app, req, id)),
+        ["api", "sales", id, "restore"] => pick!(post => restore_sale(app, req, id)),
+        ["api", "export"] => pick!(get => export_data(app, req)),
+        ["api", "backup"] => pick!(get => download_backup(app, req)),
 
         ["api", "dashboard", "revenue"] => pick!(get => dashboard(app, req)),
 
@@ -291,14 +304,13 @@ pub fn route(app: &App, path: &str, req: &Req) -> Option<ApiResult> {
         ["api", "voice", "cart"] => pick!(post => voice_cart(app, req)),
 
         ["api", "caisse", "info"] => pick!(get => caisse_info()),
-        ["api", "caisse", "postes"] => pick!(get => ok(app.caisse.postes_json())),
+        ["api", "caisse", "postes"] => pick!(get => caisse_postes(app, req)),
         ["api", "caisse", "render-sale"] => pick!(post => caisse_render_sale(app, req)),
         ["api", "caisse", "print-report"] => pick!(post => caisse_print_report(app, req)),
 
         ["api", "users"] => pick!(get => list_cashiers(app, req), post => create_cashier(app, req)),
         ["api", "users", id] => pick!(put => update_cashier(app, req, id), delete => delete_cashier(app, req, id)),
 
-        ["api", "logs"] => pick!(get => list_logs(app, req)),
         _ => None,
     }
 }
@@ -307,13 +319,73 @@ pub fn route(app: &App, path: &str, req: &Req) -> Option<ApiResult> {
 // Comptes
 // ---------------------------------------------------------------------------
 
-fn token_response(app: &App, user_name: &str, role: &str) -> Value {
+fn token_response(app: &App, user_name: &str, role: &str, password_hash: &str) -> Value {
+    let stamp = auth::password_stamp(password_hash);
     json!({
-        "access_token": auth::create_token(&app.cfg.jwt_secret, app.cfg.jwt_expire_minutes, user_name),
+        "access_token": auth::create_token(&app.cfg.jwt_secret, app.cfg.jwt_expire_minutes, user_name, &stamp),
         "token_type": "bearer",
         "username": user_name,
         "role": role,
     })
+}
+
+/// Longueur minimale d'un nouveau mot de passe.
+const MIN_PASSWORD: usize = 8;
+
+/// Création libre d'un compte : seulement tant qu'aucun administrateur n'existe
+/// (premier lancement). Ensuite, l'admin crée les comptes dans les Paramètres.
+fn register_open(conn: &Connection) -> rusqlite::Result<bool> {
+    let admins: i64 = conn.query_row("SELECT count(*) FROM users WHERE role = 'admin'", [], |r| r.get(0))?;
+    Ok(admins == 0)
+}
+
+fn auth_setup(app: &App) -> ApiResult {
+    let conn = app.conn();
+    ok(json!({ "register_open": register_open(&conn)? }))
+}
+
+// ---------------------------------------------------------------------------
+// Protection contre les essais de mots de passe à la chaîne
+// ---------------------------------------------------------------------------
+
+struct Attempts {
+    fails: u32,
+    last: std::time::Instant,
+}
+
+static LOGIN_FAILS: std::sync::LazyLock<Mutex<HashMap<String, Attempts>>> =
+    std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Attente imposée après des échecs : 5 essais libres, puis 30 s entre deux
+/// essais, puis 5 min au-delà de 10 (par compte et par appareil, et 30 échecs
+/// par appareil tous comptes confondus).
+fn login_wait(keys: &[String]) -> Option<u64> {
+    let map = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    keys.iter()
+        .enumerate()
+        .filter_map(|(i, k)| {
+            let a = map.get(k)?;
+            let (free, long) = if i == 0 { (5, 10) } else { (30, 60) };
+            let wait = if a.fails >= long { 300 } else if a.fails >= free { 30 } else { return None };
+            let spent = a.last.elapsed().as_secs();
+            (spent < wait).then_some(wait - spent)
+        })
+        .max()
+}
+
+fn login_result(keys: &[String], success: bool) {
+    let mut map = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    // Ménage : les échecs vieux de plus de 15 minutes sont oubliés.
+    map.retain(|_, a| a.last.elapsed().as_secs() < 900);
+    for k in keys {
+        if success {
+            map.remove(k);
+        } else if map.len() < 10_000 || map.contains_key(k) {
+            let a = map.entry(k.clone()).or_insert(Attempts { fails: 0, last: std::time::Instant::now() });
+            a.fails += 1;
+            a.last = std::time::Instant::now();
+        }
+    }
 }
 
 /// Comme l'ancien serveur : `lower()` de SQLite (ASCII seulement) côté base,
@@ -335,11 +407,17 @@ fn register(app: &App, req: &Req) -> ApiResult {
     let body = req.json()?;
     let mut c = Checker::new();
     let username = c.req_str(&body, &[json!("body")], "username", 3, 60);
-    let password = c.req_str(&body, &[json!("body")], "password", 4, 200);
+    let password = c.req_str(&body, &[json!("body")], "password", MIN_PASSWORD, 200);
     c.finish()?;
     let (username, password) = (username.unwrap().trim().to_string(), password.unwrap());
 
     let conn = app.conn();
+    if !register_open(&conn)? {
+        return Err(ApiError::new(
+            403,
+            "Les inscriptions sont fermées. Demandez à l'administrateur de vous créer un compte (Paramètres, Utilisateurs).",
+        ));
+    }
     if username_taken(&conn, &username, None)? {
         return Err(ApiError::new(409, "Ce pseudo est déjà utilisé."));
     }
@@ -351,7 +429,7 @@ fn register(app: &App, req: &Req) -> ApiResult {
     };
     // Boutique vierge : un premier événement pour le nouvel admin.
     db::insert_event(&conn, Some(id), "Mon premier événement", None, Some("Merci de votre soutien"), true)?;
-    created(token_response(app, &username, "admin"))
+    created(token_response(app, &username, "admin", &hash))
 }
 
 fn login(app: &App, req: &Req) -> ApiResult {
@@ -361,6 +439,11 @@ fn login(app: &App, req: &Req) -> ApiResult {
     let password = c.req_str(&body, &[json!("body")], "password", 1, 200);
     c.finish()?;
     let username = username.unwrap().trim().to_string();
+    let keys = [format!("{}|{}", req.peer, py_lower(&username)), req.peer.to_string()];
+    if let Some(wait) = login_wait(&keys) {
+        let when = if wait >= 60 { format!("{} min", wait.div_ceil(60)) } else { format!("{wait} s") };
+        return Err(ApiError::new(429, format!("Trop d'essais de mot de passe. Réessayez dans {when}.")));
+    }
 
     let user = {
         let conn = app.conn();
@@ -370,8 +453,9 @@ fn login(app: &App, req: &Req) -> ApiResult {
         .as_ref()
         .map(|u| auth::verify_password(&password.unwrap(), &u.password_hash))
         .unwrap_or(false);
+    login_result(&keys, valid);
     match (valid, user) {
-        (true, Some(u)) => ok(token_response(app, &u.username, &u.role)),
+        (true, Some(u)) => ok(token_response(app, &u.username, &u.role, &u.password_hash)),
         _ => Err(ApiError::new(401, "Identifiants incorrects.")),
     }
 }
@@ -382,16 +466,17 @@ fn change_password(app: &App, req: &Req) -> ApiResult {
     let body = req.json()?;
     let mut c = Checker::new();
     let old = c.req_str(&body, &[json!("body")], "old_password", 1, 200);
-    let new = c.req_str(&body, &[json!("body")], "new_password", 4, 200);
+    let new = c.req_str(&body, &[json!("body")], "new_password", MIN_PASSWORD, 200);
     c.finish()?;
     if !auth::verify_password(&old.unwrap(), &current.password_hash) {
         return Err(ApiError::new(400, "Ancien mot de passe incorrect."));
     }
-    conn.execute(
-        "UPDATE users SET password_hash = ?1 WHERE id = ?2",
-        params![auth::hash_password(&new.unwrap()), current.id],
-    )?;
-    ok(json!({ "detail": "Mot de passe modifié." }))
+    let hash = auth::hash_password(&new.unwrap());
+    conn.execute("UPDATE users SET password_hash = ?1 WHERE id = ?2", params![hash, current.id])?;
+    // Les autres sessions sont coupées ; celle-ci reçoit un nouveau jeton.
+    let mut resp = token_response(app, &current.username, &current.role, &hash);
+    resp["detail"] = json!("Mot de passe modifié. Les autres appareils connectés avec ce compte sont déconnectés.");
+    ok(resp)
 }
 
 fn me(app: &App, req: &Req) -> ApiResult {
@@ -434,7 +519,7 @@ fn create_cashier(app: &App, req: &Req) -> ApiResult {
     let body = req.json()?;
     let mut c = Checker::new();
     let username = c.req_str(&body, &[json!("body")], "username", 3, 60);
-    let password = c.req_str(&body, &[json!("body")], "password", 4, 200);
+    let password = c.req_str(&body, &[json!("body")], "password", MIN_PASSWORD, 200);
     c.finish()?;
     let username = username.unwrap().trim().to_string();
     if username_taken(&conn, &username, None)? {
@@ -470,7 +555,7 @@ fn update_cashier(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     }
     let body = body?;
     let username = c.opt_str(&body, &[json!("body")], "username", 3, 60);
-    let password = c.opt_str(&body, &[json!("body")], "password", 4, 200);
+    let password = c.opt_str(&body, &[json!("body")], "password", MIN_PASSWORD, 200);
     c.finish()?;
     let id = owned_cashier(&conn, raw_id, &admin)?;
 
@@ -539,7 +624,39 @@ fn paris(db_value: Option<String>) -> Value {
 // Événements
 // ---------------------------------------------------------------------------
 
-const EVENT_COLS: &str = "e.id, e.name, e.logo_url, e.ticket_header_text, e.is_active, e.created_at";
+const EVENT_COLS: &str = "e.id, e.name, e.logo_url, e.ticket_header_text, e.is_active, e.created_at, e.low_stock_threshold, \
+     e.ticket_footer_text, e.partner_logos, e.options";
+/// Nombre de colonnes de EVENT_COLS (la suivante est le nombre de produits).
+const EVENT_COLS_LEN: usize = 10;
+
+/// Fonctions qu'on peut activer ou non pour chaque événement (toutes actives par défaut).
+const EVENT_OPTIONS: [&str; 9] = [
+    "stats",           // Tableau de bord (statistiques)
+    "low_stock",       // Alerte « stock bas » dans la caisse
+    "payments",        // Choix du mode de paiement à l'encaissement
+    "cash_change",     // Calcul du rendu de monnaie
+    "offer",           // Bouton « Offrir »
+    "voice",           // Saisie vocale
+    "ticket_logo",     // Logo en haut du ticket
+    "ticket_partners", // Images partenaires en bas du ticket
+    "ticket_validity", // Mention « ATTENTION - validité ticket/date en titre »
+];
+const MAX_PARTNERS: usize = 6;
+
+/// Options enregistrées complétées par les valeurs par défaut.
+fn event_options(raw: Option<&str>) -> Value {
+    let saved: Obj = raw.and_then(|s| serde_json::from_str(s).ok()).unwrap_or_default();
+    let mut out = serde_json::Map::new();
+    for key in EVENT_OPTIONS {
+        let on = saved.get(key).and_then(Value::as_bool).unwrap_or(true);
+        out.insert(key.to_string(), Value::Bool(on));
+    }
+    Value::Object(out)
+}
+
+fn event_partners(raw: Option<&str>) -> Vec<String> {
+    raw.and_then(|s| serde_json::from_str::<Vec<String>>(s).ok()).unwrap_or_default()
+}
 
 fn event_json(r: &Row, products_count: i64) -> rusqlite::Result<Value> {
     Ok(json!({
@@ -550,6 +667,10 @@ fn event_json(r: &Row, products_count: i64) -> rusqlite::Result<Value> {
         "id": r.get::<_, i64>(0)?,
         "created_at": naive(r.get::<_, String>(5)?),
         "products_count": products_count,
+        "low_stock_threshold": r.get::<_, Option<i64>>(6)?.unwrap_or(5),
+        "ticket_footer_text": r.get::<_, Option<String>>(7)?,
+        "partner_logos": event_partners(r.get::<_, Option<String>>(8)?.as_deref()),
+        "options": event_options(r.get::<_, Option<String>>(9)?.as_deref()),
     }))
 }
 
@@ -577,7 +698,7 @@ fn list_events(app: &App, req: &Req) -> ApiResult {
     ))?;
     let list = stmt
         .query_map([current.tenant()], |r| {
-            let count: Option<i64> = r.get(6)?;
+            let count: Option<i64> = r.get(EVENT_COLS_LEN)?;
             event_json(r, count.unwrap_or(0))
         })?
         .collect::<Result<Vec<_>, _>>()?;
@@ -608,6 +729,99 @@ fn opt_value(o: &Opt<String>) -> Option<&str> {
     }
 }
 
+/// Images partenaires : liste d'images envoyées (adresse /uploads/…), 6 au plus.
+fn parse_partners(c: &mut Checker, body: &Obj) -> Option<Option<String>> {
+    let path = [json!("body"), json!("partner_logos")];
+    match body.get("partner_logos") {
+        None => None,
+        Some(Value::Null) => Some(None),
+        Some(Value::Array(list)) => {
+            let mut out = Vec::new();
+            for v in list {
+                match v.as_str() {
+                    Some(s) if s.starts_with("/uploads/") && s.len() <= 300 && !s.contains("..") => out.push(s.to_string()),
+                    _ => {
+                        c.push("value_error", &path, "Image partenaire invalide.", v.clone(), None);
+                        return None;
+                    }
+                }
+            }
+            if out.len() > MAX_PARTNERS {
+                c.push("too_long", &path, format!("{MAX_PARTNERS} images partenaires au maximum."), Value::Array(list.clone()), None);
+                return None;
+            }
+            Some(Some(serde_json::to_string(&out).unwrap_or_default()))
+        }
+        Some(other) => {
+            c.push("list_type", &path, "Input should be a valid list", other.clone(), None);
+            None
+        }
+    }
+}
+
+/// Options : seulement les clés connues, en vrai/faux.
+fn parse_options(c: &mut Checker, body: &Obj) -> Option<String> {
+    let path = [json!("body"), json!("options")];
+    match body.get("options") {
+        None | Some(Value::Null) => None,
+        Some(Value::Object(o)) => {
+            let mut out = serde_json::Map::new();
+            for (k, v) in o {
+                match (EVENT_OPTIONS.contains(&k.as_str()), v.as_bool()) {
+                    (true, Some(b)) => {
+                        out.insert(k.clone(), Value::Bool(b));
+                    }
+                    (known, _) => {
+                        let msg = if known { format!("Option {k} : vrai ou faux attendu.") } else { format!("Option inconnue : {k}") };
+                        c.push("value_error", &path, msg, v.clone(), None);
+                        return None;
+                    }
+                }
+            }
+            Some(Value::Object(out).to_string())
+        }
+        Some(other) => {
+            c.push("dict_type", &path, "Input should be a valid dictionary", other.clone(), None);
+            None
+        }
+    }
+}
+
+/// Réglages communs à la création et à la modification d'un événement.
+struct EventExtras {
+    footer: Opt<String>,
+    partners: Option<Option<String>>,
+    options: Option<String>,
+    low_stock: Opt<i64>,
+}
+
+fn parse_extras(c: &mut Checker, body: &Obj) -> EventExtras {
+    EventExtras {
+        footer: c.opt_str(body, &[json!("body")], "ticket_footer_text", 0, 2_000),
+        partners: parse_partners(c, body),
+        options: parse_options(c, body),
+        low_stock: c.opt_int(body, &[json!("body")], "low_stock_threshold", None, Some(0), Some(100_000)),
+    }
+}
+
+fn save_extras(conn: &Connection, id: i64, x: &EventExtras) -> rusqlite::Result<()> {
+    match &x.footer {
+        Opt::Set(v) => conn.execute("UPDATE events SET ticket_footer_text = ?1 WHERE id = ?2", params![v, id])?,
+        Opt::Null => conn.execute("UPDATE events SET ticket_footer_text = NULL WHERE id = ?1", [id])?,
+        Opt::Absent => 0,
+    };
+    if let Some(p) = &x.partners {
+        conn.execute("UPDATE events SET partner_logos = ?1 WHERE id = ?2", params![p, id])?;
+    }
+    if let Some(o) = &x.options {
+        conn.execute("UPDATE events SET options = ?1 WHERE id = ?2", params![o, id])?;
+    }
+    if let Opt::Set(n) = x.low_stock {
+        conn.execute("UPDATE events SET low_stock_threshold = ?1 WHERE id = ?2", params![n, id])?;
+    }
+    Ok(())
+}
+
 fn create_event(app: &App, req: &Req) -> ApiResult {
     let conn = app.conn();
     let current = require_auth(app, &conn, req)?;
@@ -617,6 +831,7 @@ fn create_event(app: &App, req: &Req) -> ApiResult {
     let logo = c.opt_str(&body, &[json!("body")], "logo_url", 0, 2_000_000);
     let header = c.opt_str(&body, &[json!("body")], "ticket_header_text", 0, 2_000);
     let is_active = c.bool_or(&body, &[json!("body")], "is_active", true);
+    let extras = parse_extras(&mut c, &body);
     c.finish()?;
     let id = db::insert_event(
         &conn,
@@ -626,6 +841,7 @@ fn create_event(app: &App, req: &Req) -> ApiResult {
         opt_value(&header),
         is_active,
     )?;
+    save_extras(&conn, id, &extras)?;
     created(event_by_id(&conn, id, 0)?)
 }
 
@@ -656,6 +872,7 @@ fn update_event(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     let logo = c.opt_str(&body, &[json!("body")], "logo_url", 0, 2_000_000);
     let header = c.opt_str(&body, &[json!("body")], "ticket_header_text", 0, 2_000);
     let is_active = c.opt_bool(&body, &[json!("body")], "is_active");
+    let extras = parse_extras(&mut c, &body);
     c.finish()?;
     let id = id_res?;
     assert_event_access(&conn, Some(id), &current)?;
@@ -676,6 +893,7 @@ fn update_event(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     if let Opt::Set(a) = is_active {
         conn.execute("UPDATE events SET is_active = ?1 WHERE id = ?2", params![a, id])?;
     }
+    save_extras(&conn, id, &extras)?;
     ok(event_by_id(&conn, id, 0)?)
 }
 
@@ -740,6 +958,7 @@ fn list_products(app: &App, req: &Req) -> ApiResult {
     let mut stmt = conn.prepare(&format!(
         "SELECT {PRODUCT_COLS}, coalesce(sum(si.quantity), 0) FROM products p \
          LEFT OUTER JOIN sale_items si ON si.product_id = p.id \
+           AND si.sale_id NOT IN (SELECT id FROM sales WHERE deleted_at IS NOT NULL) \
          WHERE p.is_active = 1 AND {filter} \
          GROUP BY p.id ORDER BY coalesce(sum(si.quantity), 0) DESC, p.name ASC"
     ))?;
@@ -825,44 +1044,158 @@ fn get_product(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     ok(product_by_id(&conn, id)?)
 }
 
+/// Statistiques détaillées d'un produit sur une période (ventes supprimées exclues).
 fn product_stats(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     let conn = app.conn();
     let current = require_auth(app, &conn, req)?;
     let id = int_param("path", "product_id", raw_id)?;
     owned_product(&conn, id, &current)?;
-    let name: String = conn.query_row("SELECT name FROM products WHERE id = ?1", [id], |r| r.get(0))?;
+    let start = query_datetime(req, "start")?;
+    let end = query_datetime(req, "end")?;
 
-    let (units, revenue, orders) = conn.query_row(
-        "SELECT coalesce(sum(quantity), 0), coalesce(sum(line_total), 0), coalesce(count(DISTINCT sale_id), 0) \
-         FROM sale_items WHERE product_id = ?1",
+    let (raw_name, image, price, stock, active, event_id, threshold) = conn.query_row(
+        "SELECT p.name, p.image_url, p.price, p.stock_quantity, p.is_active, p.event_id, coalesce(e.low_stock_threshold, 5) \
+         FROM products p LEFT JOIN events e ON e.id = p.event_id WHERE p.id = ?1",
         [id],
-        |r| Ok((r.get::<_, i64>(0)?, cents_from_sql(r.get_ref(1)?), r.get::<_, i64>(2)?)),
+        |r| {
+            Ok((
+                r.get::<_, String>(0)?,
+                r.get::<_, Option<String>>(1)?,
+                cents_from_sql(r.get_ref(2)?),
+                r.get::<_, i64>(3)?,
+                get_bool(r, 4)?,
+                r.get::<_, Option<i64>>(5)?,
+                r.get::<_, i64>(6)?,
+            ))
+        },
+    )?;
+    let name = match raw_name.rfind("__del") {
+        Some(i) if !active => raw_name[..i].to_string(),
+        _ => raw_name,
+    };
+
+    // Ventes de l'événement du produit sur la période.
+    let mut scope = "s.event_id IS ? AND s.deleted_at IS NULL".to_string();
+    let mut args: Vec<rusqlite::types::Value> = vec![event_id.into()];
+    if let Some(s) = start {
+        scope.push_str(" AND s.created_at >= ?");
+        args.push(s.into());
+    }
+    if let Some(e) = end {
+        scope.push_str(" AND s.created_at <= ?");
+        args.push(e.into());
+    }
+    let mut with_product = args.clone();
+    with_product.push(id.into());
+    let local = "datetime(s.created_at, 'localtime')";
+
+    let (units, revenue, orders, offered) = conn.query_row(
+        &format!(
+            "SELECT coalesce(sum(si.quantity), 0), coalesce(sum(si.line_total), 0), count(DISTINCT si.sale_id), \
+             coalesce(sum(CASE WHEN si.line_total = 0 THEN si.quantity ELSE 0 END), 0) \
+             FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE {scope} AND si.product_id = ?"
+        ),
+        params_from_iter(with_product.iter()),
+        |r| Ok((r.get::<_, i64>(0)?, cents_from_sql(r.get_ref(1)?), r.get::<_, i64>(2)?, r.get::<_, i64>(3)?)),
+    )?;
+    let (all_revenue, all_orders) = conn.query_row(
+        &format!("SELECT coalesce(sum(s.total_amount), 0), count(s.id) FROM sales s WHERE {scope}"),
+        params_from_iter(args.iter()),
+        |r| Ok((cents_from_sql(r.get_ref(0)?), r.get::<_, i64>(1)?)),
     )?;
 
-    let mut stmt = conn.prepare(
-        "SELECT date(s.created_at), coalesce(sum(si.quantity), 0), coalesce(sum(si.line_total), 0) \
-         FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE si.product_id = ?1 \
-         GROUP BY date(s.created_at) ORDER BY date(s.created_at) ASC",
+    // Courbe : par heure si tout tient sur un jour, sinon par jour.
+    let days: i64 = conn.query_row(
+        &format!(
+            "SELECT count(DISTINCT date({local})) FROM sale_items si JOIN sales s ON s.id = si.sale_id \
+             WHERE {scope} AND si.product_id = ?"
+        ),
+        params_from_iter(with_product.iter()),
+        |r| r.get(0),
     )?;
-    let points = stmt
-        .query_map([id], |r| {
+    let one_day = days <= 1;
+    let bucket = if one_day { format!("strftime('%Y-%m-%d %H:00', {local})") } else { format!("date({local})") };
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {bucket}, coalesce(sum(si.quantity), 0), coalesce(sum(si.line_total), 0), count(DISTINCT si.sale_id) \
+         FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE {scope} AND si.product_id = ? \
+         GROUP BY 1 ORDER BY 1"
+    ))?;
+    let timeline = stmt
+        .query_map(params_from_iter(with_product.iter()), |r| {
             Ok(json!({
-                "day": r.get::<_, Option<String>>(0)?.unwrap_or_else(|| "None".into()),
-                "units_sold": r.get::<_, i64>(1)?,
+                "t": r.get::<_, Option<String>>(0)?.unwrap_or_default(),
+                "units": r.get::<_, i64>(1)?,
                 "revenue": money_str(cents_from_sql(r.get_ref(2)?)),
+                "orders": r.get::<_, i64>(3)?,
             }))
         })?
         .collect::<Result<Vec<_>, _>>()?;
 
+    // Heures où il part le plus (tous jours confondus).
+    let mut stmt = conn.prepare(&format!(
+        "SELECT CAST(strftime('%H', {local}) AS INTEGER), coalesce(sum(si.quantity), 0) \
+         FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE {scope} AND si.product_id = ? GROUP BY 1 ORDER BY 1"
+    ))?;
+    let by_hour = stmt
+        .query_map(params_from_iter(with_product.iter()), |r| {
+            Ok(json!({ "hour": r.get::<_, i64>(0)?, "orders": r.get::<_, i64>(1)? }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Souvent acheté avec : autres produits des mêmes commandes.
+    let mut stmt = conn.prepare(&format!(
+        "SELECT coalesce(o.product_name, 'Produit'), count(DISTINCT o.sale_id) \
+         FROM sale_items si JOIN sales s ON s.id = si.sale_id \
+         JOIN sale_items o ON o.sale_id = si.sale_id AND o.product_id IS NOT si.product_id \
+         WHERE {scope} AND si.product_id = ? GROUP BY o.product_id ORDER BY 2 DESC LIMIT 5"
+    ))?;
+    let bought_with = stmt
+        .query_map(params_from_iter(with_product.iter()), |r| {
+            Ok(json!({ "product_name": r.get::<_, String>(0)?, "orders": r.get::<_, i64>(1)? }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    // Dernières commandes contenant ce produit.
+    let mut stmt = conn.prepare(&format!(
+        "SELECT s.id, s.created_at, sum(si.quantity), sum(si.line_total), s.username, s.poste \
+         FROM sale_items si JOIN sales s ON s.id = si.sale_id WHERE {scope} AND si.product_id = ? \
+         GROUP BY s.id ORDER BY s.id DESC LIMIT 15"
+    ))?;
+    let recent = stmt
+        .query_map(params_from_iter(with_product.iter()), |r| {
+            Ok(json!({
+                "id": r.get::<_, i64>(0)?,
+                "created_at": paris(r.get(1)?),
+                "quantity": r.get::<_, i64>(2)?,
+                "line_total": money_str(cents_from_sql(r.get_ref(3)?)),
+                "username": r.get::<_, Option<String>>(4)?,
+                "poste": r.get::<_, Option<String>>(5)?,
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let pct = |part: i64, all: i64| if all > 0 { (part as f64 * 1000.0 / all as f64).round() / 10.0 } else { 0.0 };
     ok(json!({
         "product_id": id,
         "product_name": name,
+        "image_url": image,
+        "price": money_str(price),
+        "stock_quantity": stock,
+        "low_stock_threshold": threshold,
+        "is_active": active,
         "summary": {
             "total_units_sold": units,
             "total_revenue": money_str(revenue),
             "total_orders": orders,
+            "offered": offered,
+            "share_revenue": pct(revenue, all_revenue),
+            "share_orders": pct(orders, all_orders),
+            "units_per_order": if orders > 0 { (units as f64 * 10.0 / orders as f64).round() / 10.0 } else { 0.0 },
         },
-        "sales_by_day": points,
+        "timeline": { "granularity": if one_day { "hour" } else { "day" }, "points": timeline },
+        "by_hour": by_hour,
+        "bought_with": bought_with,
+        "recent": recent,
     }))
 }
 
@@ -975,6 +1308,17 @@ pub fn upload_image(app: &App, req: &Req, file: Option<(String, Vec<u8>)>) -> Ap
     if content.len() > MAX_FILE_SIZE {
         return Err(ApiError::new(413, "Fichier trop volumineux (max 5 Mo)."));
     }
+    // Le contenu doit être une vraie image (pas une page web renommée en .png).
+    let c = &content;
+    let is_image = c.starts_with(b"\x89PNG\r\n\x1a\n")
+        || c.starts_with(b"\xff\xd8\xff")
+        || c.starts_with(b"GIF87a")
+        || c.starts_with(b"GIF89a")
+        || (c.len() > 12 && &c[0..4] == b"RIFF" && &c[8..12] == b"WEBP")
+        || (c.len() > 12 && &c[4..8] == b"ftyp" && (&c[8..12] == b"avif" || &c[8..12] == b"avis"));
+    if !is_image {
+        return Err(ApiError::new(400, "Ce fichier n'est pas une image valide."));
+    }
     std::fs::create_dir_all(&app.cfg.uploads_dir).map_err(|_| ApiError::new(500, "Dossier d'images inaccessible."))?;
     let name = format!("{}{}", crate::util::uuid4(), ext);
     std::fs::write(app.cfg.uploads_dir.join(&name), &content)
@@ -992,6 +1336,83 @@ struct SaleRow {
     total: i64,
     created_at: String,
     printed_at: Option<String>,
+    username: Option<String>,
+    poste: Option<String>,
+    payment_method: Option<String>,
+    deleted_at: Option<String>,
+    deleted_by: Option<String>,
+}
+
+const PAYMENT_METHODS: [&str; 4] = ["especes", "carte", "cheque", "autre"];
+
+impl SaleRow {
+    /// Informations communes à l'historique et au détail d'une vente.
+    fn info_json(&self) -> Value {
+        json!({
+            "id": self.id,
+            "total_amount": money_str(self.total),
+            "created_at": paris(Some(self.created_at.clone())),
+            "printed_at": paris(self.printed_at.clone()),
+            "username": self.username,
+            "poste": self.poste,
+            "payment_method": self.payment_method,
+            "deleted": self.deleted_at.is_some(),
+            "deleted_at": paris(self.deleted_at.clone()),
+            "deleted_by": self.deleted_by,
+        })
+    }
+
+    fn refuse_if_deleted(&self) -> Result<(), ApiError> {
+        match self.deleted_at {
+            Some(_) => Err(ApiError::new(409, "Cette commande est supprimée : réactivez-la d'abord.")),
+            None => Ok(()),
+        }
+    }
+}
+
+const SALE_COLS: &str =
+    "s.id, s.event_id, s.total_amount, s.created_at, s.printed_at, s.username, s.poste, s.payment_method, s.deleted_at, s.deleted_by";
+
+fn sale_from_row(r: &Row) -> rusqlite::Result<SaleRow> {
+    Ok(SaleRow {
+        id: r.get(0)?,
+        event_id: r.get(1)?,
+        total: cents_from_sql(r.get_ref(2)?),
+        created_at: r.get(3)?,
+        printed_at: r.get(4)?,
+        username: r.get(5)?,
+        poste: r.get(6)?,
+        payment_method: r.get(7)?,
+        deleted_at: r.get(8)?,
+        deleted_by: r.get(9)?,
+    })
+}
+
+/// Impressions d'une ou plusieurs ventes (journal), par vente.
+fn prints_by_sale(conn: &Connection, tenant: i64, sale_id: Option<i64>) -> rusqlite::Result<HashMap<i64, Vec<Value>>> {
+    let mut stmt = conn.prepare(
+        "SELECT sale_id, created_at, username, action, printer_name, status, detail FROM print_logs \
+         WHERE owner_id = ?1 AND sale_id IS NOT NULL AND (?2 IS NULL OR sale_id = ?2) ORDER BY created_at ASC",
+    )?;
+    let mut map: HashMap<i64, Vec<Value>> = HashMap::new();
+    let rows = stmt.query_map(params![tenant, sale_id], |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            json!({
+                "at": paris(r.get(1)?),
+                "username": r.get::<_, String>(2)?,
+                "action": r.get::<_, String>(3)?,
+                "printer_name": r.get::<_, Option<String>>(4)?,
+                "status": r.get::<_, String>(5)?,
+                "detail": r.get::<_, Option<String>>(6)?,
+            }),
+        ))
+    })?;
+    for row in rows {
+        let (id, v) = row?;
+        map.entry(id).or_default().push(v);
+    }
+    Ok(map)
 }
 
 struct ItemRow {
@@ -1004,20 +1425,8 @@ struct ItemRow {
 }
 
 fn load_sale(conn: &Connection, id: i64) -> rusqlite::Result<Option<SaleRow>> {
-    conn.query_row(
-        "SELECT id, event_id, total_amount, created_at, printed_at FROM sales WHERE id = ?1",
-        [id],
-        |r| {
-            Ok(SaleRow {
-                id: r.get(0)?,
-                event_id: r.get(1)?,
-                total: cents_from_sql(r.get_ref(2)?),
-                created_at: r.get(3)?,
-                printed_at: r.get(4)?,
-            })
-        },
-    )
-    .optional()
+    conn.query_row(&format!("SELECT {SALE_COLS} FROM sales s WHERE s.id = ?1"), [id], sale_from_row)
+        .optional()
 }
 
 fn load_items(conn: &Connection, sale_id: i64) -> rusqlite::Result<Vec<ItemRow>> {
@@ -1110,6 +1519,16 @@ fn checkout(app: &App, req: &Req) -> ApiResult {
         }
         Some(other) => c.push("list_type", &[json!("body"), json!("items")], "Input should be a valid list", other.clone(), None),
     }
+    // Absent : espèces (anciennes caisses) ; null : non précisé (choix désactivé ou commande offerte).
+    let payment: Option<String> = match body.get("payment_method") {
+        None => Some("especes".to_string()),
+        Some(Value::Null) => None,
+        Some(Value::String(p)) if PAYMENT_METHODS.contains(&p.as_str()) => Some(p.clone()),
+        Some(other) => {
+            c.push("enum", &[json!("body"), json!("payment_method")], "Mode de paiement inconnu", other.clone(), None);
+            None
+        }
+    };
     c.finish()?;
     let event_id = event_id.unwrap();
     assert_event_access(&conn, Some(event_id), &current)?;
@@ -1198,11 +1617,29 @@ fn checkout(app: &App, req: &Req) -> ApiResult {
                 params![qty, pid],
             )?;
         }
-        tx.execute(
-            "INSERT INTO sales (event_id, total_amount, created_at, printed_at) VALUES (?1, ?2, ?3, NULL)",
-            params![event_id, cents_to_sql(total), DateTime::now_utc().to_db()],
+        // Numéro de ticket : toujours plus grand que tous ceux déjà donnés,
+        // même si des commandes ont été supprimées entre-temps.
+        let sale_id: i64 = tx.query_row(
+            "SELECT max((SELECT coalesce(max(value), 0) FROM counters WHERE name = 'ticket'), \
+                        (SELECT coalesce(max(id), 0) FROM sales)) + 1",
+            [],
+            |r| r.get(0),
         )?;
-        let sale_id = tx.last_insert_rowid();
+        tx.execute(
+            "INSERT INTO sales (id, event_id, total_amount, created_at, printed_at, user_id, username, poste, payment_method) \
+             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?7, ?8)",
+            params![
+                sale_id,
+                event_id,
+                cents_to_sql(total),
+                DateTime::now_utc().to_db(),
+                current.id,
+                current.username,
+                req.poste,
+                payment
+            ],
+        )?;
+        tx.execute("INSERT OR REPLACE INTO counters (name, value) VALUES ('ticket', ?1)", [sale_id])?;
         for (pid, name, qty, unit, line) in &lines {
             tx.execute(
                 "INSERT INTO sale_items (sale_id, product_id, product_name, quantity, unit_price, line_total) \
@@ -1230,6 +1667,7 @@ fn checkout(app: &App, req: &Req) -> ApiResult {
         "total_amount": money_str(sale.total),
         "created_at": naive(sale.created_at),
         "printed_at": sale.printed_at.map(naive),
+        "payment_method": sale.payment_method,
         "items": items_json(&items),
     }))
 }
@@ -1241,29 +1679,45 @@ fn sales_history(app: &App, req: &Req) -> ApiResult {
     let (filter, arg) = match event_id {
         Some(id) => {
             assert_event_access(&conn, Some(id), &current)?;
-            ("s.event_id = ?".to_string(), id)
+            ("s.event_id = ?1".to_string(), id)
         }
-        None => (format!("s.event_id IN {TENANT_EVENTS}"), current.tenant()),
+        None => (format!("s.event_id IN (SELECT id FROM events WHERE owner_id = ?1)"), current.tenant()),
     };
+    // Articles par vente : une seule requête pour toutes les ventes.
+    let mut items: HashMap<i64, (i64, Vec<Value>)> = HashMap::new();
     let mut stmt = conn.prepare(&format!(
-        "SELECT s.id, s.created_at, s.printed_at, s.total_amount, coalesce(sum(si.quantity), 0) \
-         FROM sales s LEFT OUTER JOIN sale_items si ON si.sale_id = s.id \
-         WHERE {filter} GROUP BY s.id ORDER BY s.created_at DESC"
+        "SELECT si.sale_id, si.product_name, si.quantity, si.line_total FROM sale_items si \
+         JOIN sales s ON s.id = si.sale_id WHERE {filter} ORDER BY si.id"
     ))?;
+    let rows = stmt.query_map([arg], |r| {
+        Ok((r.get::<_, i64>(0)?, r.get::<_, Option<String>>(1)?, r.get::<_, i64>(2)?, cents_from_sql(r.get_ref(3)?)))
+    })?;
+    for row in rows {
+        let (sid, name, qty, line) = row?;
+        let e = items.entry(sid).or_default();
+        e.0 += qty;
+        e.1.push(json!({ "name": name.unwrap_or_else(|| "Produit".into()), "quantity": qty, "offered": line == 0 }));
+    }
+    let mut prints = prints_by_sale(&conn, current.tenant(), None)?;
+    let mut stmt = conn.prepare(&format!("SELECT {SALE_COLS} FROM sales s WHERE {filter} ORDER BY s.id DESC"))?;
     let list = stmt
-        .query_map([arg], |r| {
-            Ok(json!({
-                "id": r.get::<_, i64>(0)?,
-                "created_at": paris(r.get(1)?),
-                "printed_at": paris(r.get(2)?),
-                "total_amount": money_str(cents_from_sql(r.get_ref(3)?)),
-                "items_count": r.get::<_, i64>(4)?,
-            }))
-        })?
+        .query_map([arg], sale_from_row)?
+        .map(|r| {
+            r.map(|sale| {
+                let mut v = sale.info_json();
+                let (count, list) = items.remove(&sale.id).unwrap_or_default();
+                v["items_count"] = json!(count);
+                v["items"] = Value::Array(list);
+                v["prints"] = Value::Array(prints.remove(&sale.id).unwrap_or_default());
+                v
+            })
+        })
         .collect::<Result<Vec<_>, _>>()?;
     ok(Value::Array(list))
 }
 
+/// Supprime une commande : elle reste dans l'historique (grisée) et peut être
+/// réactivée. Ses articles reviennent en stock ; elle sort des statistiques.
 fn delete_sale(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     let conn = app.conn();
     let current = require_auth(app, &conn, req)?;
@@ -1272,19 +1726,63 @@ fn delete_sale(app: &App, req: &Req, raw_id: &str) -> ApiResult {
         return Err(ApiError::new(404, "Vente introuvable."));
     };
     assert_event_access(&conn, sale.event_id, &current)?;
+    if sale.deleted_at.is_some() {
+        return no_content();
+    }
     let tx = conn.unchecked_transaction()?;
-    // Les articles de la vente reviennent en stock (offerts compris : ils avaient
-    // été décomptés à la vente). Un produit supprimé depuis n'est pas recréé.
     tx.execute(
         "UPDATE products SET stock_quantity = stock_quantity + \
          (SELECT sum(si.quantity) FROM sale_items si WHERE si.sale_id = ?1 AND si.product_id = products.id) \
          WHERE id IN (SELECT product_id FROM sale_items WHERE sale_id = ?1 AND product_id IS NOT NULL)",
         [id],
     )?;
-    tx.execute("DELETE FROM sale_items WHERE sale_id = ?1", [id])?;
-    tx.execute("DELETE FROM sales WHERE id = ?1", [id])?;
+    tx.execute(
+        "UPDATE sales SET deleted_at = ?1, deleted_by = ?2 WHERE id = ?3",
+        params![DateTime::now_utc().to_db(), current.username, id],
+    )?;
     tx.commit()?;
     no_content()
+}
+
+/// Réactive une commande supprimée (le stock est de nouveau décompté).
+fn restore_sale(app: &App, req: &Req, raw_id: &str) -> ApiResult {
+    let conn = app.conn();
+    let current = require_auth(app, &conn, req)?;
+    let id = int_param("path", "sale_id", raw_id)?;
+    let Some(sale) = load_sale(&conn, id)? else {
+        return Err(ApiError::new(404, "Vente introuvable."));
+    };
+    assert_event_access(&conn, sale.event_id, &current)?;
+    if sale.deleted_at.is_none() {
+        return ok(sale.info_json());
+    }
+    // Le stock actuel doit suffire.
+    let mut stmt = conn.prepare(
+        "SELECT p.name, p.stock_quantity, sum(si.quantity) FROM sale_items si JOIN products p ON p.id = si.product_id \
+         WHERE si.sale_id = ?1 GROUP BY p.id",
+    )?;
+    let short: Vec<String> = stmt
+        .query_map([id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?, r.get::<_, i64>(2)?)))?
+        .filter_map(|r| r.ok())
+        .filter(|(_, stock, need)| stock < need)
+        .map(|(name, stock, need)| {
+            let name = name.split("__del").next().unwrap_or("").to_string();
+            format!("{name} (il en faut {need}, il en reste {stock})")
+        })
+        .collect();
+    if !short.is_empty() {
+        return Err(ApiError::new(400, format!("Stock insuffisant pour réactiver : {}.", short.join(", "))));
+    }
+    let tx = conn.unchecked_transaction()?;
+    tx.execute(
+        "UPDATE products SET stock_quantity = stock_quantity - \
+         (SELECT sum(si.quantity) FROM sale_items si WHERE si.sale_id = ?1 AND si.product_id = products.id) \
+         WHERE id IN (SELECT product_id FROM sale_items WHERE sale_id = ?1 AND product_id IS NOT NULL)",
+        [id],
+    )?;
+    tx.execute("UPDATE sales SET deleted_at = NULL, deleted_by = NULL WHERE id = ?1", [id])?;
+    tx.commit()?;
+    ok(load_sale(&conn, id)?.map(|s| s.info_json()).unwrap_or(Value::Null))
 }
 
 fn get_sale(app: &App, req: &Req, raw_id: &str) -> ApiResult {
@@ -1296,13 +1794,101 @@ fn get_sale(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     };
     assert_event_access(&conn, sale.event_id, &current)?;
     let items = load_items(&conn, id)?;
-    ok(json!({
-        "id": sale.id,
-        "total_amount": money_str(sale.total),
-        "created_at": paris(Some(sale.created_at)),
-        "printed_at": paris(sale.printed_at),
-        "items": items_json(&items),
-    }))
+    let mut v = sale.info_json();
+    v["items"] = items_json(&items);
+    v["prints"] = Value::Array(prints_by_sale(&conn, current.tenant(), Some(id))?.remove(&id).unwrap_or_default());
+    ok(v)
+}
+
+/// Toutes les ventes d'une période, avec leurs articles, pour les exports
+/// (Excel, CSV, PDF : le fichier est fabriqué par l'interface).
+fn export_data(app: &App, req: &Req) -> ApiResult {
+    let conn = app.conn();
+    let current = require_auth(app, &conn, req)?;
+    let event_id = req.query_int("event_id")?;
+    let start = query_datetime(req, "start")?;
+    let end = query_datetime(req, "end")?;
+    let mut where_sql;
+    let mut args: Vec<rusqlite::types::Value> = Vec::new();
+    match event_id {
+        Some(id) => {
+            assert_event_access(&conn, Some(id), &current)?;
+            where_sql = "s.event_id = ?".to_string();
+            args.push(id.into());
+        }
+        None => {
+            where_sql = format!("s.event_id IN {TENANT_EVENTS}");
+            args.push(current.tenant().into());
+        }
+    }
+    if let Some(s) = start {
+        where_sql.push_str(" AND s.created_at >= ?");
+        args.push(s.into());
+    }
+    if let Some(e) = end {
+        where_sql.push_str(" AND s.created_at <= ?");
+        args.push(e.into());
+    }
+    let mut items: HashMap<i64, Vec<Value>> = HashMap::new();
+    let mut stmt = conn.prepare(&format!(
+        "SELECT si.sale_id, si.product_name, si.quantity, si.unit_price, si.line_total FROM sale_items si \
+         JOIN sales s ON s.id = si.sale_id WHERE {where_sql} ORDER BY si.id"
+    ))?;
+    let rows = stmt.query_map(params_from_iter(args.iter()), |r| {
+        Ok((
+            r.get::<_, i64>(0)?,
+            json!({
+                "product_name": r.get::<_, Option<String>>(1)?.unwrap_or_else(|| "Produit".into()),
+                "quantity": r.get::<_, i64>(2)?,
+                "unit_price": money_str(cents_from_sql(r.get_ref(3)?)),
+                "line_total": money_str(cents_from_sql(r.get_ref(4)?)),
+            }),
+        ))
+    })?;
+    for row in rows {
+        let (sid, v) = row?;
+        items.entry(sid).or_default().push(v);
+    }
+    let mut stmt = conn.prepare(&format!("SELECT {SALE_COLS} FROM sales s WHERE {where_sql} ORDER BY s.id ASC"))?;
+    let sales = stmt
+        .query_map(params_from_iter(args.iter()), sale_from_row)?
+        .map(|r| {
+            r.map(|sale| {
+                let mut v = sale.info_json();
+                v["items"] = Value::Array(items.remove(&sale.id).unwrap_or_default());
+                v
+            })
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    let event_name: Option<String> = match event_id {
+        Some(id) => conn.query_row("SELECT name FROM events WHERE id = ?1", [id], |r| r.get(0)).optional()?,
+        None => None,
+    };
+    ok(json!({ "event_name": event_name, "generated_at": paris(Some(DateTime::now_utc().to_db())), "sales": sales }))
+}
+
+/// Copie complète de la base (administrateur) : à garder sur une clé USB.
+fn download_backup(app: &App, req: &Req) -> ApiResult {
+    let conn = app.conn();
+    require_admin(app, &conn, req)?;
+    let dir = app.cfg.data_dir.join("sauvegardes");
+    std::fs::create_dir_all(&dir).map_err(|_| ApiError::new(500, "Dossier de sauvegarde inaccessible."))?;
+    let tmp = dir.join(format!("export-{}.db", crate::util::uuid4()));
+    conn.execute("VACUUM INTO ?1", [tmp.to_string_lossy()])?;
+    drop(conn);
+    let bytes = std::fs::read(&tmp);
+    let _ = std::fs::remove_file(&tmp);
+    let bytes = bytes.map_err(|_| ApiError::new(500, "Copie de la base impossible."))?;
+    let stamp = DateTime::now_utc().to_paris().to_db();
+    let name = format!("sauvegarde-ticket-twirling-{}.db", &stamp[..10]);
+    let mut resp = Response::new(axum::body::Body::from(bytes));
+    let h = resp.headers_mut();
+    h.insert(axum::http::header::CONTENT_TYPE, axum::http::HeaderValue::from_static("application/octet-stream"));
+    if let Ok(v) = axum::http::HeaderValue::from_str(&format!("attachment; filename=\"{name}\"")) {
+        h.insert(axum::http::header::CONTENT_DISPOSITION, v);
+    }
+    h.insert(axum::http::header::CACHE_CONTROL, axum::http::HeaderValue::from_static("no-store"));
+    Ok(resp)
 }
 
 // ---------------------------------------------------------------------------
@@ -1367,6 +1953,8 @@ fn dashboard(app: &App, req: &Req) -> ApiResult {
             args.push(current.tenant().into());
         }
     }
+    // Les commandes supprimées ne comptent plus dans les chiffres.
+    where_sql.push_str(" AND s.deleted_at IS NULL");
     if let Some(s) = start {
         where_sql.push_str(" AND s.created_at >= ?");
         args.push(s.into());
@@ -1375,6 +1963,21 @@ fn dashboard(app: &App, req: &Req) -> ApiResult {
         where_sql.push_str(" AND s.created_at <= ?");
         args.push(e.into());
     }
+
+    // Encaissements par mode de paiement (anciennes ventes : « non précisé »).
+    let mut stmt = conn.prepare(&format!(
+        "SELECT coalesce(s.payment_method, 'inconnu'), count(s.id), coalesce(sum(s.total_amount), 0) \
+         FROM sales s WHERE {where_sql} GROUP BY 1 ORDER BY 3 DESC"
+    ))?;
+    let by_payment = stmt
+        .query_map(params_from_iter(args.iter()), |r| {
+            Ok(json!({
+                "method": r.get::<_, String>(0)?,
+                "orders": r.get::<_, i64>(1)?,
+                "revenue": money_str(cents_from_sql(r.get_ref(2)?)),
+            }))
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
 
     let total_revenue = conn.query_row(
         &format!("SELECT coalesce(sum(s.total_amount), 0) FROM sales s WHERE {where_sql}"),
@@ -1483,39 +2086,13 @@ fn dashboard(app: &App, req: &Req) -> ApiResult {
         "sales_by_hour": by_hour,
         "products_by_quantity": by_product,
         "timeline": { "granularity": if one_day { "hour" } else { "day" }, "points": timeline },
+        "by_payment": by_payment,
     }))
 }
 
 // ---------------------------------------------------------------------------
 // Journaux d'impression
 // ---------------------------------------------------------------------------
-
-fn list_logs(app: &App, req: &Req) -> ApiResult {
-    let conn = app.conn();
-    let admin = require_admin(app, &conn, req)?;
-    let limit = req.query_int("limit")?.unwrap_or(200).clamp(1, 1000);
-    let mut stmt = conn.prepare(
-        "SELECT id, created_at, username, sale_id, event_id, action, mode, printer_name, status, detail \
-         FROM print_logs WHERE owner_id = ?1 ORDER BY created_at DESC LIMIT ?2",
-    )?;
-    let list = stmt
-        .query_map(params![admin.tenant(), limit], |r| {
-            Ok(json!({
-                "id": r.get::<_, i64>(0)?,
-                "created_at": paris(r.get(1)?),
-                "username": r.get::<_, String>(2)?,
-                "sale_id": r.get::<_, Option<i64>>(3)?,
-                "event_id": r.get::<_, Option<i64>>(4)?,
-                "action": r.get::<_, String>(5)?,
-                "mode": r.get::<_, Option<String>>(6)?,
-                "printer_name": r.get::<_, Option<String>>(7)?,
-                "status": r.get::<_, String>(8)?,
-                "detail": r.get::<_, Option<String>>(9)?,
-            }))
-        })?
-        .collect::<Result<Vec<_>, _>>()?;
-    ok(Value::Array(list))
-}
 
 #[allow(clippy::too_many_arguments)]
 fn log_print(
@@ -1699,31 +2276,51 @@ fn render_sale(app: &App, current: &User, req: &Req) -> Result<RenderedSale, Api
     let (sale_id, printer, mode) = (sale_id.unwrap(), printer.unwrap(), mode.unwrap());
 
     // Lecture de la vente et de l'en-tête (verrou base libéré avant l'impression).
-    let (sale, items, header_lines, logo_url) = {
+    let (sale, items, header_lines, logo_url, footer_text, partner_urls, options) = {
         let conn = app.conn();
         let Some(sale) = load_sale(&conn, sale_id)? else {
             return Err(ApiError::new(404, "Vente introuvable."));
         };
         assert_event_access(&conn, sale.event_id, current)?;
+        sale.refuse_if_deleted()?;
         let items = load_items(&conn, sale_id)?;
         let mut header = vec![ORG_NAME.to_string(), "Point de Vente".to_string()];
         let mut logo_url = None;
+        let mut footer_text = None;
+        let mut partner_urls = Vec::new();
+        let mut options = event_options(None);
         if let Some(eid) = sale.event_id.filter(|e| *e != 0) {
-            let ev: Option<(Option<String>, Option<String>)> = conn
-                .query_row("SELECT ticket_header_text, logo_url FROM events WHERE id = ?1", [eid], |r| {
-                    Ok((r.get(0)?, r.get(1)?))
-                })
+            type EvRow = (Option<String>, Option<String>, Option<String>, Option<String>, Option<String>);
+            let ev: Option<EvRow> = conn
+                .query_row(
+                    "SELECT ticket_header_text, logo_url, ticket_footer_text, partner_logos, options FROM events WHERE id = ?1",
+                    [eid],
+                    |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                )
                 .optional()?;
-            if let Some((text, logo)) = ev {
+            if let Some((text, logo, footer, partners, opts)) = ev {
                 if let Some(t) = text.filter(|t| !t.trim().is_empty()) {
                     header = split_lines(&t).into_iter().filter(|l| !l.trim().is_empty()).collect();
                 }
                 logo_url = logo;
+                footer_text = footer;
+                partner_urls = event_partners(partners.as_deref());
+                options = event_options(opts.as_deref());
             }
         }
-        (sale, items, header, logo_url)
+        (sale, items, header, logo_url, footer_text, partner_urls, options)
     };
-    let logo = load_logo(app, logo_url);
+    let on = |k: &str| options.get(k).and_then(Value::as_bool).unwrap_or(true);
+    let logo = if on("ticket_logo") { load_logo(app, logo_url) } else { None };
+    let extras = escpos::TicketExtras {
+        footer: footer_text.map(|t| split_lines(&safe_ticket_text(&t))).unwrap_or_default(),
+        partners: if on("ticket_partners") {
+            partner_urls.into_iter().filter_map(|u| load_logo(app, Some(u))).collect()
+        } else {
+            Vec::new()
+        },
+        validity: on("ticket_validity"),
+    };
 
     let ticket = escpos::SaleTicket {
         id: sale.id,
@@ -1740,7 +2337,7 @@ fn render_sale(app: &App, current: &User, req: &Req) -> Result<RenderedSale, Api
             })
             .collect(),
     };
-    let data = escpos::build_sale_tickets(&ticket, &header_lines, &mode, logo.as_deref(), product_id)
+    let data = escpos::build_sale_tickets(&ticket, &header_lines, &mode, logo.as_deref(), product_id, &extras)
         .map_err(|e| ApiError::new(500, format!("Erreur d'impression : {e}")))?;
 
     let action = if is_reprint { "reprint" } else { "print" };
@@ -1845,6 +2442,7 @@ fn ticket_payload(app: &App, req: &Req) -> ApiResult {
         return Err(ApiError::new(404, "Vente introuvable."));
     };
     assert_event_access(&conn, sale.event_id, &current)?;
+    sale.refuse_if_deleted()?;
     if sale.printed_at.is_none() {
         let now = DateTime::now_utc().to_db();
         conn.execute("UPDATE sales SET printed_at = ?1 WHERE id = ?2", params![now, sale.id])?;
@@ -1959,6 +2557,16 @@ fn access_info(app: &App, req: &Req) -> ApiResult {
 // ---------------------------------------------------------------------------
 
 /// Présentation de cette caisse (recherche sur le réseau, vérification de version).
+/// Caisses connectées et leurs imprimantes (réservé aux comptes connectés).
+fn caisse_postes(app: &App, req: &Req) -> ApiResult {
+    // Une caisse secondaire déclarée peut aussi la lire (page « Caisse »).
+    if !app.caisse.is_known_poste(req.peer) {
+        let conn = app.conn();
+        require_auth(app, &conn, req)?;
+    }
+    ok(app.caisse.postes_json())
+}
+
 fn caisse_info() -> ApiResult {
     ok(json!({
         "app": "TicketTwirling",

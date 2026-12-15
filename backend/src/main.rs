@@ -33,7 +33,7 @@ use std::time::Duration;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, FromRequest, Multipart, Request, State};
-use axum::http::{header, HeaderValue, Method, StatusCode};
+use axum::http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
 use serde_json::json;
@@ -208,30 +208,116 @@ async fn read_upload(req: Request) -> Option<(String, Vec<u8>)> {
     None
 }
 
+/// Nom d'hôte de l'adresse demandée, sans le port.
+fn host_name(headers: &HeaderMap) -> Option<String> {
+    let raw = headers.get(header::HOST)?.to_str().ok()?.trim().to_ascii_lowercase();
+    if let Some(rest) = raw.strip_prefix('[') {
+        return rest.split(']').next().map(str::to_string);
+    }
+    Some(raw.rsplit_once(':').map(|(h, _)| h.to_string()).unwrap_or(raw))
+}
+
+/// Adresses acceptées : adresse IP, « localhost », nom du PC, noms du réseau
+/// local. Un site web piégé qui ferait pointer son propre nom de domaine vers
+/// ce PC (« DNS rebinding ») est ainsi refusé.
+fn host_allowed(headers: &HeaderMap) -> bool {
+    let Some(h) = host_name(headers) else { return true };
+    if h.parse::<std::net::IpAddr>().is_ok() || h == "localhost" || h.ends_with(".localhost") || !h.contains('.') {
+        return true;
+    }
+    [".local", ".lan", ".home", ".internal", ".localdomain", ".home.arpa"].iter().any(|s| h.ends_with(s))
+}
+
+fn is_loopback_name(h: &str) -> bool {
+    h == "localhost" || h.ends_with(".localhost") || h.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// La demande vient-elle de la même adresse que la page ? (Un autre site ouvert
+/// dans un navigateur envoie toujours son propre « Origin ».)
+fn same_origin(headers: &HeaderMap) -> bool {
+    let Some(origin) = headers.get(header::ORIGIN).and_then(|o| o.to_str().ok()) else { return true };
+    let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else { return false };
+    if origin.eq_ignore_ascii_case(&format!("http://{host}")) {
+        return true;
+    }
+    // Interface de développement (autre port de ce même PC).
+    let origin_host = origin
+        .strip_prefix("http://")
+        .map(|o| o.rsplit_once(':').map(|(h, _)| h).unwrap_or(o).trim_matches(['[', ']']).to_ascii_lowercase());
+    origin_host.is_some_and(|o| is_loopback_name(&o)) && host_name(headers).is_some_and(|h| is_loopback_name(&h))
+}
+
+/// En-têtes de sécurité ajoutés à toutes les réponses.
+fn secure_headers(resp: &mut Response) {
+    let h = resp.headers_mut();
+    h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    h.insert(header::X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    h.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
+    let is_html = h
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|v| v.starts_with("text/html"));
+    if is_html && !h.contains_key(header::CONTENT_SECURITY_POLICY) {
+        h.insert(
+            header::CONTENT_SECURITY_POLICY,
+            HeaderValue::from_static(
+                "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src * data: blob:; \
+                 font-src 'self' data: https://fonts.gstatic.com; connect-src 'self'; media-src 'self' blob: data:; object-src 'none'; \
+                 base-uri 'self'; form-action 'self'; frame-ancestors 'none'",
+            ),
+        );
+    }
+}
+
+/// Caisse d'où vient une demande : nom envoyé par une caisse secondaire, ce PC,
+/// ou l'adresse de l'appareil (téléphone, autre navigateur).
+fn poste_of(headers: &HeaderMap, peer: std::net::IpAddr) -> String {
+    if let Some(name) = headers.get("x-tt-poste").and_then(|v| v.to_str().ok()) {
+        let clean: String = name.chars().filter(|c| !c.is_control()).take(64).collect();
+        if !clean.trim().is_empty() {
+            return clean.trim().to_string();
+        }
+    }
+    let ip = match peer {
+        std::net::IpAddr::V6(v6) => v6.to_ipv4_mapped().map(std::net::IpAddr::V4).unwrap_or(peer),
+        v4 => v4,
+    };
+    if ip.is_loopback() {
+        caisse::computer_name()
+    } else {
+        format!("Appareil {ip}")
+    }
+}
+
 async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>, req: Request) -> Response {
+    let mut resp = handle_inner(app, peer, req).await;
+    secure_headers(&mut resp);
+    resp
+}
+
+async fn handle_inner(app: Arc<App>, peer: std::net::SocketAddr, req: Request) -> Response {
     let method = req.method().clone();
     let headers = req.headers().clone();
     let path = decode_path(req.uri().path());
 
-    // Page « Caisse » : principale ou secondaire (ce PC uniquement).
+    if !host_allowed(&headers) {
+        return json_resp(StatusCode::FORBIDDEN, &json!({ "detail": "Adresse non autorisée." }));
+    }
+    // Page « Caisse » : principale ou secondaire (ce PC uniquement, et jamais
+    // pilotée par un autre site ouvert dans un navigateur).
     if path == "/__caisse" || path.starts_with("/__caisse/") {
+        let local = host_name(&headers).is_none_or(|h| is_loopback_name(&h));
+        if !local || !same_origin(&headers) {
+            return json_resp(StatusCode::FORBIDDEN, &json!({ "detail": "Réglage possible uniquement sur le PC de la caisse." }));
+        }
         return app.caisse.control(peer, app.cfg.port, &path, req).await;
     }
     let query = api::parse_query(req.uri().query());
-    let has_origin = headers.contains_key(header::ORIGIN);
-
-    // Pré-vérification CORS (toutes origines autorisées, comme avant).
-    if method == Method::OPTIONS && has_origin && headers.contains_key(header::ACCESS_CONTROL_REQUEST_METHOD) {
-        let mut resp = (StatusCode::OK, [(header::CONTENT_TYPE, "text/plain; charset=utf-8")], "OK").into_response();
-        let h = resp.headers_mut();
-        h.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-        h.insert(header::ACCESS_CONTROL_ALLOW_METHODS, HeaderValue::from_static("GET, POST, PUT, DELETE"));
-        h.insert(header::ACCESS_CONTROL_MAX_AGE, HeaderValue::from_static("600"));
-        if let Some(asked) = headers.get(header::ACCESS_CONTROL_REQUEST_HEADERS) {
-            h.insert(header::ACCESS_CONTROL_ALLOW_HEADERS, asked.clone());
-        }
-        return resp;
+    // Les autres sites n'ont rien à demander à l'application.
+    if method != Method::GET && method != Method::HEAD && !same_origin(&headers) {
+        return json_resp(StatusCode::FORBIDDEN, &json!({ "detail": "Demande refusée (autre site)." }));
     }
+    let poste = poste_of(&headers, peer.ip());
 
     let accepts_deflate = headers
         .get(header::ACCEPT_ENCODING)
@@ -242,7 +328,7 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<std:
     // Caisse secondaire : les données sont celles de la caisse principale.
     let principale = app.caisse.principale();
     let relayed = principale.is_some() && (path.starts_with("/api/") || path.starts_with("/uploads/"));
-    let mut resp = if relayed && !(method == Method::OPTIONS) {
+    let resp = if relayed && !(method == Method::OPTIONS) {
         app.caisse.secondary(peer, principale.as_deref().unwrap_or_default(), &path, req).await
     } else if path == "/api/sync" && method == Method::GET {
         let since = query.get("since").and_then(|s| s.parse::<u64>().ok()).unwrap_or(0);
@@ -254,12 +340,12 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<std:
         app.caisse.announce(peer, &body)
     } else if path == "/api/products/upload-image" && method == Method::POST {
         let file = read_upload(req).await;
-        let r = Req { method: method.clone(), headers: headers.clone(), query, body: Default::default() };
+        let r = Req { method: method.clone(), headers: headers.clone(), query, body: Default::default(), peer: peer.ip(), poste };
         let app2 = app.clone();
         run_blocking(move || api::upload_image(&app2, &r, file).unwrap_or_else(|e| e.into_response())).await
     } else {
         let body = to_bytes(req.into_body(), BODY_LIMIT).await.unwrap_or_default();
-        let r = Req { method: method.clone(), headers: headers.clone(), query, body };
+        let r = Req { method: method.clone(), headers: headers.clone(), query, body, peer: peer.ip(), poste };
         let app2 = app.clone();
         let p = path.clone();
         let routed = run_blocking(move || match api::route(&app2, &p, &r) {
@@ -277,11 +363,37 @@ async fn handle(State(app): State<Arc<App>>, ConnectInfo(peer): ConnectInfo<std:
     if !relayed && resp.status().is_success() && changes_data(&method, &path) {
         mark_changed();
     }
-    if has_origin {
-        resp.headers_mut()
-            .insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, HeaderValue::from_static("*"));
-    }
     resp
+}
+
+// ---------------------------------------------------------------------------
+// Sauvegardes automatiques : une copie de la base par jour, 30 jours gardés.
+// ---------------------------------------------------------------------------
+
+const AUTO_BACKUPS_KEPT: usize = 30;
+
+fn auto_backup(db_path: &std::path::Path, data_dir: &std::path::Path) -> Result<(), String> {
+    let dir = data_dir.join("sauvegardes").join("automatiques");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let today = util::DateTime::now_utc().to_paris().to_db()[..10].to_string();
+    let target = dir.join(format!("pos-{today}.db"));
+    if target.is_file() || !db_path.is_file() {
+        return Ok(());
+    }
+    let conn = rusqlite::Connection::open(db_path).map_err(|e| e.to_string())?;
+    conn.busy_timeout(Duration::from_secs(10)).map_err(|e| e.to_string())?;
+    conn.execute("VACUUM INTO ?1", [target.to_string_lossy()]).map_err(|e| e.to_string())?;
+    let mut olds: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .map_err(|e| e.to_string())?
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("pos-") && n.ends_with(".db")))
+        .collect();
+    olds.sort();
+    while olds.len() > AUTO_BACKUPS_KEPT {
+        let _ = std::fs::remove_file(olds.remove(0));
+    }
+    Ok(())
 }
 
 /// Travail bloquant (base, calcul du mot de passe, impression) hors du réseau.
@@ -353,7 +465,9 @@ fn main() {
         winui::attach_console();
         let out = args.get(pos + 1).cloned().unwrap_or_else(|| "ticket-test.png".into());
         let logo = args.get(pos + 2).and_then(|p| std::fs::read(p).ok());
-        match escpos::render_sample_png(&out, logo.as_deref()) {
+        // Images partenaires éventuelles après le logo.
+        let partners = args.iter().skip(pos + 3).filter_map(|p| std::fs::read(p).ok()).collect();
+        match escpos::render_sample_png(&out, logo.as_deref(), partners) {
             Ok(()) => println!("Ticket d'exemple : {out}"),
             Err(e) => fail(&e),
         }
@@ -442,6 +556,17 @@ fn main() {
         std::thread::Builder::new()
             .name("recherche-caisses".into())
             .spawn(move || answering.answer_discovery(port))
+            .ok();
+        // Sauvegarde du jour (vérifiée au démarrage puis toutes les heures).
+        let (bk_db, bk_dir) = (cfg.db_path.clone(), cfg.data_dir.clone());
+        std::thread::Builder::new()
+            .name("sauvegardes".into())
+            .spawn(move || loop {
+                if let Err(e) = auto_backup(&bk_db, &bk_dir) {
+                    eprintln!("Sauvegarde automatique impossible : {e}");
+                }
+                std::thread::sleep(Duration::from_secs(3600));
+            })
             .ok();
         let app = Arc::new(App { cfg, db: Mutex::new(conn), caisse });
 

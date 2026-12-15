@@ -49,18 +49,32 @@
         </button>
       </form>
 
-      <p class="login-switch">
+      <p v-if="registerOpen" class="login-switch">
         Pas encore de compte ?
         <RouterLink to="/register">Créer un compte admin</RouterLink>
+      </p>
+      <p v-else class="login-switch">
+        Pas de compte ? Demandez à l'administrateur de vous en créer un.
       </p>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { RouterLink, useRouter, useRoute } from "vue-router";
 import { useAuthStore } from "../stores/authStore";
+import { authApi } from "../api/auth";
+
+// Le lien « Créer un compte » n'apparaît qu'avant le premier administrateur.
+const registerOpen = ref(false);
+onMounted(async () => {
+  try {
+    registerOpen.value = !!(await authApi.setup()).data.register_open;
+  } catch {
+    registerOpen.value = false;
+  }
+});
 
 const auth = useAuthStore();
 const router = useRouter();

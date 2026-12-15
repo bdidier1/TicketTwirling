@@ -22,6 +22,17 @@ pub struct TicketItem {
     pub line: i64,
 }
 
+/// Bas de ticket propre à l'événement.
+#[derive(Default)]
+pub struct TicketExtras {
+    /// Lignes du message de bas de ticket (vide : « Merci pour votre soutien »).
+    pub footer: Vec<String>,
+    /// Images partenaires (fichiers image), imprimées en bas, 3 par ligne.
+    pub partners: Vec<Vec<u8>>,
+    /// Mention « ATTENTION - validité ticket/date en titre ».
+    pub validity: bool,
+}
+
 pub struct SaleTicket {
     pub id: i64,
     pub created_at: DateTime,
@@ -155,30 +166,38 @@ impl<'f> Canvas<'f> {
     }
 
     fn logo(&mut self, bytes: &[u8]) {
-        let Ok(img) = image::load_from_memory(bytes) else { return };
-        let rgba = img.to_rgba8();
-        let (w, h) = rgba.dimensions();
-        if w == 0 || h == 0 {
-            return;
+        let Some(gray) = to_gray(bytes) else { return };
+        let small = fit(&gray, 110, 220); // logo discret
+        let left = (WIDTH - small.width() as usize) / 2;
+        self.blit(&small, left, self.y);
+        self.y += small.height() as usize + 14;
+    }
+
+    /// Images partenaires : 3 par ligne, centrées, même hauteur maximale.
+    fn partners(&mut self, images: &[Vec<u8>]) {
+        let grays: Vec<_> = images.iter().filter_map(|b| to_gray(b)).collect();
+        for row in grays.chunks(3) {
+            let cell = (WIDTH - 2 * MARGIN) / row.len();
+            let max_w = (cell - 20).min(200) as u32;
+            let smalls: Vec<_> = row.iter().map(|g| fit(g, max_w, 90)).collect();
+            let row_h = smalls.iter().map(|s| s.height() as usize).max().unwrap_or(0);
+            for (i, s) in smalls.iter().enumerate() {
+                let x = MARGIN + i * cell + (cell - s.width() as usize) / 2;
+                let y = self.y + (row_h - s.height() as usize) / 2;
+                self.blit(s, x, y);
+            }
+            self.y += row_h + 12;
         }
-        // Fond blanc sous la transparence, puis niveaux de gris (luminance ITU-R 601).
-        let mut gray = image::GrayImage::new(w, h);
-        for (x, y, p) in rgba.enumerate_pixels() {
-            let a = p[3] as f32 / 255.0;
-            let blend = |c: u8| c as f32 * a + 255.0 * (1.0 - a);
-            let l = (blend(p[0]) * 299.0 + blend(p[1]) * 587.0 + blend(p[2]) * 114.0) / 1000.0;
-            gray.put_pixel(x, y, image::Luma([l.round().clamp(0.0, 255.0) as u8]));
+    }
+
+    fn blit(&mut self, img: &image::GrayImage, left: usize, top: usize) {
+        self.ensure_rows(top + img.height() as usize);
+        for (x, y, p) in img.enumerate_pixels() {
+            let xx = left + x as usize;
+            if xx < WIDTH {
+                self.px[(top + y as usize) * WIDTH + xx] = p[0];
+            }
         }
-        let target = 110u32; // logo discret
-        let th = ((h as f64 * target as f64 / w as f64) as u32).max(1);
-        let small = image::imageops::resize(&gray, target, th, image::imageops::FilterType::CatmullRom);
-        let left = (WIDTH - target as usize) / 2;
-        self.ensure_rows(self.y + th as usize);
-        for (x, y, p) in small.enumerate_pixels() {
-            let idx = (self.y + y as usize) * WIDTH + left + x as usize;
-            self.px[idx] = p[0];
-        }
-        self.y += th as usize + 14;
     }
 
     fn separator(&mut self) {
@@ -234,6 +253,32 @@ impl<'f> Canvas<'f> {
     }
 }
 
+/// Image en niveaux de gris, fond blanc sous la transparence (luminance ITU-R 601).
+fn to_gray(bytes: &[u8]) -> Option<image::GrayImage> {
+    let rgba = image::load_from_memory(bytes).ok()?.to_rgba8();
+    let (w, h) = rgba.dimensions();
+    if w == 0 || h == 0 {
+        return None;
+    }
+    let mut gray = image::GrayImage::new(w, h);
+    for (x, y, p) in rgba.enumerate_pixels() {
+        let a = p[3] as f32 / 255.0;
+        let blend = |c: u8| c as f32 * a + 255.0 * (1.0 - a);
+        let l = (blend(p[0]) * 299.0 + blend(p[1]) * 587.0 + blend(p[2]) * 114.0) / 1000.0;
+        gray.put_pixel(x, y, image::Luma([l.round().clamp(0.0, 255.0) as u8]));
+    }
+    Some(gray)
+}
+
+/// Réduit l'image pour tenir dans max_w × max_h (proportions gardées).
+fn fit(img: &image::GrayImage, max_w: u32, max_h: u32) -> image::GrayImage {
+    let (w, h) = img.dimensions();
+    let scale = (max_w as f64 / w as f64).min(max_h as f64 / h as f64);
+    let nw = ((w as f64 * scale) as u32).max(1);
+    let nh = ((h as f64 * scale) as u32).max(1);
+    image::imageops::resize(img, nw, nh, image::imageops::FilterType::CatmullRom)
+}
+
 fn money(cents: i64) -> String {
     format!("{} €", crate::util::money_str(cents).replace('.', ","))
 }
@@ -258,15 +303,26 @@ fn header(c: &mut Canvas, lines: &[String], logo: Option<&[u8]>) {
     }
 }
 
-fn footer(c: &mut Canvas, sale_id: i64, date: &str, qty: i64) {
+fn footer(c: &mut Canvas, sale_id: i64, date: &str, qty: i64, x: &TicketExtras) {
     c.separator();
     c.text(&format!("N° {sale_id:0>5} du {date}"), F_META, 8);
-    c.text(&format!("{qty}    Merci pour votre soutien"), F_META, 8);
-    c.text("ATTENTION - validité ticket/date en titre", F_ATT, 4);
+    let mut lines = x.footer.iter().filter(|l| !l.trim().is_empty());
+    let first = lines.next().map(String::as_str).unwrap_or("Merci pour votre soutien");
+    c.text(&format!("{qty}    {first}"), F_META, 8);
+    for l in lines {
+        c.text(l, F_META, 8);
+    }
+    if x.validity {
+        c.text("ATTENTION - validité ticket/date en titre", F_ATT, 4);
+    }
+    if !x.partners.is_empty() {
+        c.space(14);
+        c.partners(&x.partners);
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
-fn ticket_one_product(fonts: &Fonts, name: &str, qty: i64, unit: i64, line: i64, sale_id: i64, date: &str, lines: &[String], logo: Option<&[u8]>) -> Vec<u8> {
+fn ticket_one_product(fonts: &Fonts, name: &str, qty: i64, unit: i64, line: i64, sale_id: i64, date: &str, lines: &[String], logo: Option<&[u8]>, x: &TicketExtras) -> Vec<u8> {
     let mut c = Canvas::new(fonts);
     header(&mut c, lines, logo);
     c.separator();
@@ -274,11 +330,11 @@ fn ticket_one_product(fonts: &Fonts, name: &str, qty: i64, unit: i64, line: i64,
     c.text(&format!("{qty} {name}"), F_PROD, 10);
     c.text(&format!("{qty} x {} = {}", money(unit), money(line)), F_DET, 6);
     c.space(6);
-    footer(&mut c, sale_id, date, qty);
+    footer(&mut c, sale_id, date, qty, x);
     c.to_escpos()
 }
 
-fn ticket_global(fonts: &Fonts, t: &SaleTicket, date: &str, lines: &[String], logo: Option<&[u8]>) -> Vec<u8> {
+fn ticket_global(fonts: &Fonts, t: &SaleTicket, date: &str, lines: &[String], logo: Option<&[u8]>, x: &TicketExtras) -> Vec<u8> {
     let mut c = Canvas::new(fonts);
     header(&mut c, lines, logo);
     c.separator();
@@ -292,7 +348,7 @@ fn ticket_global(fonts: &Fonts, t: &SaleTicket, date: &str, lines: &[String], lo
     c.text(&format!("TOTAL : {}", money(t.total)), F_TOTAL, 6);
     c.space(6);
     let total_qty: i64 = t.items.iter().map(|i| i.quantity).sum();
-    footer(&mut c, t.id, date, total_qty);
+    footer(&mut c, t.id, date, total_qty, x);
     c.to_escpos()
 }
 
@@ -323,31 +379,31 @@ pub fn build_test_ticket(lines: &[String]) -> Result<Vec<u8>, String> {
 
 /// "per-product" : un ticket par unité ; "item" : un ticket pour `product_id` ;
 /// sinon un ticket simple (1 produit) ou un récapitulatif avec TOTAL.
-pub fn build_sale_tickets(t: &SaleTicket, lines: &[String], mode: &str, logo: Option<&[u8]>, product_id: Option<i64>) -> Result<Vec<u8>, String> {
+pub fn build_sale_tickets(t: &SaleTicket, lines: &[String], mode: &str, logo: Option<&[u8]>, product_id: Option<i64>, x: &TicketExtras) -> Result<Vec<u8>, String> {
     let fonts = Fonts::load()?;
     let date = date_str(&t.created_at);
     let mut out = Vec::new();
     if mode == "item" && product_id.is_some() {
         if let Some(it) = t.items.iter().find(|i| i.product_id == product_id) {
-            out.extend(ticket_one_product(&fonts, &it.name, 1, it.unit, it.unit, t.id, &date, lines, logo));
+            out.extend(ticket_one_product(&fonts, &it.name, 1, it.unit, it.unit, t.id, &date, lines, logo, x));
         }
     } else if mode == "per-product" {
         for it in &t.items {
             for _ in 0..it.quantity.max(0) {
-                out.extend(ticket_one_product(&fonts, &it.name, 1, it.unit, it.unit, t.id, &date, lines, logo));
+                out.extend(ticket_one_product(&fonts, &it.name, 1, it.unit, it.unit, t.id, &date, lines, logo, x));
             }
         }
     } else if t.items.len() == 1 {
         let it = &t.items[0];
-        out.extend(ticket_one_product(&fonts, &it.name, it.quantity, it.unit, it.line, t.id, &date, lines, logo));
+        out.extend(ticket_one_product(&fonts, &it.name, it.quantity, it.unit, it.line, t.id, &date, lines, logo, x));
     } else {
-        out.extend(ticket_global(&fonts, t, &date, lines, logo));
+        out.extend(ticket_global(&fonts, t, &date, lines, logo, x));
     }
     Ok(out)
 }
 
 /// Rendu PNG d'un ticket (contrôle visuel : `TicketTwirling --render-test out.png`).
-pub fn render_sample_png(path: &str, logo: Option<&[u8]>) -> Result<(), String> {
+pub fn render_sample_png(path: &str, logo: Option<&[u8]>, partners: Vec<Vec<u8>>) -> Result<(), String> {
     let fonts = Fonts::load()?;
     let mut c = Canvas::new(&fonts);
     header(&mut c, &["Twirling Club Belfortain".into(), "Gala de Noël".into()], logo);
@@ -361,7 +417,8 @@ pub fn render_sample_png(path: &str, logo: Option<&[u8]>) -> Result<(), String> 
     c.space(6);
     c.text(&format!("TOTAL : {}", money(620)), F_TOTAL, 6);
     c.space(6);
-    footer(&mut c, 42, "12/12/2026 17:16", 3);
+    let x = TicketExtras { footer: vec!["Merci et à l'année prochaine !".into(), "Retrouvez-nous sur twirling-belfort.fr".into()], partners, validity: true };
+    footer(&mut c, 42, "12/12/2026 17:16", 3, &x);
     let (h, px) = c.snapshot();
     image::save_buffer(path, &px, WIDTH as u32, h as u32, image::ExtendedColorType::L8).map_err(|e| e.to_string())
 }

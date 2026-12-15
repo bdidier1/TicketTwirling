@@ -7,7 +7,15 @@
         <p>Vous gérerez vos événements et vos caissiers</p>
       </div>
 
-      <form @submit.prevent="submit">
+      <div v-if="!registerOpen" class="closed-box">
+        <p>
+          Les inscriptions sont fermées : un administrateur existe déjà.
+          Demandez-lui de vous créer un compte (Paramètres, Caissiers).
+        </p>
+        <RouterLink to="/login"><button class="btn-success" style="width:100%">Retour à la connexion</button></RouterLink>
+      </div>
+
+      <form v-else @submit.prevent="submit">
         <label for="reg-user">Pseudo</label>
         <input
           id="reg-user"
@@ -31,7 +39,7 @@
             autocapitalize="none"
             autocorrect="off"
             spellcheck="false"
-            placeholder="Au moins 4 caractères"
+            placeholder="Au moins 8 caractères"
             @keydown.enter.prevent="focusField('reg-pass2')"
           />
           <button type="button" class="pass-toggle" @click="showPassword = !showPassword">
@@ -71,9 +79,19 @@
 </template>
 
 <script setup>
-import { ref } from "vue";
+import { onMounted, ref } from "vue";
 import { RouterLink, useRouter } from "vue-router";
 import { useAuthStore } from "../stores/authStore";
+import { authApi } from "../api/auth";
+
+const registerOpen = ref(true);
+onMounted(async () => {
+  try {
+    registerOpen.value = !!(await authApi.setup()).data.register_open;
+  } catch {
+    /* serveur injoignable : le formulaire affichera l'erreur */
+  }
+});
 
 const auth = useAuthStore();
 const router = useRouter();
@@ -96,8 +114,8 @@ async function submit() {
     error.value = "Le pseudo doit faire au moins 3 caractères.";
     return;
   }
-  if (password.value.length < 4) {
-    error.value = "Le mot de passe doit faire au moins 4 caractères.";
+  if (password.value.length < 8) {
+    error.value = "Le mot de passe doit faire au moins 8 caractères.";
     return;
   }
   if (password.value !== password2.value) {
@@ -118,6 +136,7 @@ async function submit() {
 </script>
 
 <style scoped>
+.closed-box p { color: #555; line-height: 1.5; margin: 0 0 1rem; }
 .login-wrap {
   min-height: 100vh;
   display: flex;

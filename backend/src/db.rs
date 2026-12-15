@@ -124,6 +124,47 @@ fn patch_old_database(conn: &Connection) -> rusqlite::Result<()> {
         tx.execute_batch("ALTER TABLE sales ADD COLUMN event_id INTEGER")?;
     }
 
+    // Qui a vendu, sur quelle caisse, comment c'est payé, et suppression
+    // réversible (la vente reste visible, grisée, dans l'historique).
+    for (col, ddl) in [
+        ("user_id", "INTEGER"),
+        ("username", "VARCHAR(60)"),
+        ("poste", "VARCHAR(64)"),
+        ("payment_method", "VARCHAR(20)"),
+        ("deleted_at", "DATETIME"),
+        ("deleted_by", "VARCHAR(60)"),
+    ] {
+        if !has(&sale_cols, col) {
+            tx.execute_batch(&format!("ALTER TABLE sales ADD COLUMN {col} {ddl}"))?;
+        }
+    }
+
+    // Seuil d'alerte « stock bas », réglable par événement.
+    let ev_cols = columns(&tx, "events")?;
+    if !has(&ev_cols, "low_stock_threshold") {
+        tx.execute_batch("ALTER TABLE events ADD COLUMN low_stock_threshold INTEGER NOT NULL DEFAULT 5")?;
+    }
+    // Bas de ticket (texte + images partenaires) et fonctions choisies par événement.
+    for col in ["ticket_footer_text", "partner_logos", "options"] {
+        if !has(&ev_cols, col) {
+            tx.execute_batch(&format!("ALTER TABLE events ADD COLUMN {col} TEXT"))?;
+        }
+    }
+
+    // Dernier numéro de ticket donné : jamais réutilisé, même après suppression.
+    tx.execute_batch(
+        "CREATE TABLE IF NOT EXISTS counters (name VARCHAR(40) PRIMARY KEY, value INTEGER NOT NULL);
+         INSERT OR IGNORE INTO counters (name, value) SELECT 'ticket', coalesce(max(id), 0) FROM sales;",
+    )?;
+
+    // Index : statistiques et historique rapides même avec des années de ventes.
+    tx.execute_batch(
+        "CREATE INDEX IF NOT EXISTS ix_sales_created_at ON sales (created_at);
+         CREATE INDEX IF NOT EXISTS ix_sale_items_sale_id ON sale_items (sale_id);
+         CREATE INDEX IF NOT EXISTS ix_sale_items_product_id ON sale_items (product_id);
+         CREATE INDEX IF NOT EXISTS ix_print_logs_sale_id ON print_logs (sale_id);",
+    )?;
+
     let item_cols = columns(&tx, "sale_items")?;
     if !has(&item_cols, "product_name") {
         tx.execute_batch("ALTER TABLE sale_items ADD COLUMN product_name VARCHAR(120)")?;

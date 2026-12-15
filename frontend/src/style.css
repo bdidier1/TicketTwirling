@@ -121,6 +121,10 @@ body {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   scrollbar-width: none;
+  /* Défilement horizontal = rien ne dépasse : on laisse de la place à la
+     bulle du panier sans changer la hauteur de la barre. */
+  padding: 0.6rem 0.5rem;
+  margin: -0.6rem -0.5rem;
 }
 
 .main-nav::-webkit-scrollbar {
@@ -203,8 +207,9 @@ body {
 
 .cart-badge {
   position: absolute;
-  top: -0.25rem;
-  right: -0.25rem;
+  top: -0.45rem;
+  right: -0.4rem;
+  z-index: 1;
   min-width: 1.15rem;
   height: 1.15rem;
   border-radius: 999px;
@@ -519,7 +524,8 @@ small.error {
     flex-direction: column;
     gap: 0.15rem;
     border-top: 1px solid var(--border);
-    padding-top: 0.5rem;
+    padding: 0.5rem 0 0;
+    margin: 0;
     overflow-x: visible;
     order: 10;
   }

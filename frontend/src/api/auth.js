@@ -13,6 +13,10 @@ export const authApi = {
       new_password: newPassword,
     });
   },
+  // Création de compte encore possible ? (seulement avant le premier admin)
+  setup() {
+    return http.get("/auth/setup");
+  },
   me() {
     return http.get("/auth/me");
   },

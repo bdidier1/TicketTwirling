@@ -4,8 +4,12 @@ export const productsApi = {
   list(eventId) {
     return http.get("/products", { params: eventId ? { event_id: eventId } : {} });
   },
-  stats(id) {
-    return http.get(`/products/${id}/stats`);
+  // Statistiques détaillées d'un produit sur une période (heure locale).
+  stats(id, start, end) {
+    const params = {};
+    if (start) params.start = start;
+    if (end) params.end = end;
+    return http.get(`/products/${id}/stats`, { params });
   },
   create(payload) {
     return http.post("/products", payload);

@@ -14,9 +14,3 @@ export const usersApi = {
     return http.delete(`/users/${id}`);
   },
 };
-
-export const logsApi = {
-  list(limit = 200) {
-    return http.get("/logs", { params: { limit } });
-  },
-};

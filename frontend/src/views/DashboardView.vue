@@ -11,6 +11,7 @@
         <span class="live" title="Les chiffres se mettent à jour tout seuls, même pour les ventes faites sur un autre PC">
           <span class="live-dot"></span> En direct
         </span>
+        <ExportMenu :load="loadExport" :period-label="periodLabel" />
       </div>
       <div class="period-controls">
         <div class="presets">
@@ -55,12 +56,41 @@
           </div>
         </div>
 
+        <section v-if="byPayment.length" class="panel pay-panel">
+          <h3 class="card-title">
+            <v-icon size="20">mdi-wallet-outline</v-icon>
+            Encaissements
+            <small>à retrouver dans la caisse en fin de journée</small>
+          </h3>
+          <div class="pay-grid">
+            <div v-for="p in byPayment" :key="p.method" class="pay-card" :class="'pay-card--' + p.method">
+              <v-icon size="22">{{ paymentIcon(p.method) }}</v-icon>
+              <div>
+                <span class="pay-name">{{ paymentLabel(p.method) }}</span>
+                <strong>{{ toCurrency(p.revenue) }}</strong>
+                <small>{{ p.orders }} commande{{ p.orders > 1 ? 's' : '' }} · {{ paymentTotal ? Math.round((Number(p.revenue) / paymentTotal) * 100) : 0 }} %</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
         <section class="panel">
           <h3 class="card-title">
-            <v-icon size="20">mdi-chart-timeline-variant</v-icon>
-            Ventes {{ timeline.granularity === 'hour' ? 'heure par heure' : 'jour par jour' }}
+            <v-icon size="20">mdi-chart-bar</v-icon>
+            Chiffre d'affaires {{ timeline.granularity === 'hour' ? 'heure par heure' : 'par jour' }}
+            <small>{{ timeline.granularity === 'hour' ? 'ce qui a été vendu chaque heure' : 'ce qui a été vendu chaque jour' }}</small>
           </h3>
           <SalesTimelineChart v-if="timeline.points.length" :points="timeline.points" :granularity="timeline.granularity" />
+          <p v-else class="empty">Aucune vente sur cette période.</p>
+        </section>
+
+        <section class="panel">
+          <h3 class="card-title">
+            <v-icon size="20">mdi-chart-areaspline</v-icon>
+            Chiffre d'affaires cumulé
+            <small>le total qui grimpe au fil {{ timeline.granularity === 'hour' ? 'de la journée' : 'des jours' }}</small>
+          </h3>
+          <SalesTimelineChart v-if="timeline.points.length" :points="timeline.points" :granularity="timeline.granularity" mode="cumul" />
           <p v-else class="empty">Aucune vente sur cette période.</p>
         </section>
 
@@ -98,6 +128,7 @@
         </div>
         <ol v-if="sortedProducts.length" class="plist">
           <li v-for="(p, i) in sortedProducts" :key="p.product_id">
+            <button type="button" class="prow" :title="'Statistiques de « ' + p.product_name + ' »'" @click="openProduct(p.product_id)">
             <span class="rank">{{ i + 1 }}</span>
             <img v-if="p.image_url" :src="resolveImageUrl(p.image_url)" alt="" class="thumb" loading="lazy" />
             <span v-else class="thumb thumb--empty">{{ p.product_name.charAt(0).toUpperCase() }}</span>
@@ -112,11 +143,35 @@
                 <span v-if="p.offered" class="offered">dont {{ p.offered }} offert{{ p.offered > 1 ? 's' : '' }}</span>
               </div>
             </div>
+            <v-icon size="18" class="chev">mdi-chevron-right</v-icon>
+            </button>
           </li>
         </ol>
         <p v-else class="empty">Aucun produit vendu sur cette période.</p>
       </aside>
     </div>
+
+    <!-- Fiche produit : fenêtre au-dessus du tableau de bord grisé -->
+    <v-dialog
+      v-model="productOpen"
+      max-width="1180"
+      scrollable
+      scrim="rgba(15, 23, 42, 0.55)"
+      transition="dialog-bottom-transition"
+      content-class="product-dialog"
+    >
+      <v-card class="product-dialog-card">
+        <ProductStatsPanel
+          v-if="openedProduct !== null"
+          :product-id="openedProduct"
+          :period="period"
+          :siblings="productIds"
+          modal
+          @close="productOpen = false"
+          @navigate="openProduct"
+        />
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -131,29 +186,29 @@ import { toCurrency } from "../utils/currency";
 import { resolveImageUrl } from "../utils/resolveUrl";
 import { onLiveChange } from "../utils/liveSync";
 import { useEventStore } from "../stores/eventStore";
+import { usePeriod } from "../utils/period";
+import { salesApi } from "../api/sales";
+import { paymentLabel, paymentIcon } from "../utils/payment";
+import ExportMenu from "../components/ExportMenu.vue";
+import ProductStatsPanel from "../components/ProductStatsPanel.vue";
 
 const eventStore = useEventStore();
 
-const PRESETS = [
-  { id: "today", label: "Aujourd'hui" },
-  { id: "7days", label: "7 jours" },
-  { id: "month", label: "Ce mois" },
-  { id: "all", label: "Tout" },
-];
+const period = usePeriod();
+const { PRESETS, preset, startDate, endDate, setPreset, range, title: periodTitle, detail, label: periodLabel } = period;
+const periodDetail = computed(() => detail.value || (eventStore.currentEvent ? `Événement : ${eventStore.currentEvent.name}` : ""));
 
 const summary = ref({ total_revenue: 0, total_orders: 0, average_ticket: 0 });
 const salesByHour = ref([]);
 const products = ref([]);
+const byPayment = ref([]);
 const timeline = ref({ granularity: "hour", points: [] });
 const sortBy = ref("quantity");
-
-const preset = ref("all");
-const startDate = ref(""); // format datetime-local « 2026-06-17T10:00 »
-const endDate = ref("");
 
 const totalUnits = computed(() => products.value.reduce((s, p) => s + Number(p.quantity || 0), 0));
 const totalOffered = computed(() => products.value.reduce((s, p) => s + Number(p.offered || 0), 0));
 const hasRevenue = computed(() => products.value.some((p) => Number(p.revenue) > 0));
+const paymentTotal = computed(() => byPayment.value.reduce((s, p) => s + Number(p.revenue), 0));
 
 const sortedProducts = computed(() =>
   [...products.value].sort((a, b) =>
@@ -165,71 +220,36 @@ const maxValue = computed(() =>
 );
 const barWidth = (p) => `${Math.max(2, ((sortBy.value === "revenue" ? Number(p.revenue) : p.quantity) / maxValue.value) * 100)}%`;
 
-/* ── Période ─────────────────────────────────────────────────────────── */
-const longDate = (d) => d.toLocaleDateString("fr-FR", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
-const capital = (s) => s.charAt(0).toUpperCase() + s.slice(1);
-
-const periodTitle = computed(() => {
-  const now = new Date();
-  switch (preset.value) {
-    case "today": return capital(longDate(now));
-    case "7days": return "Les 7 derniers jours";
-    case "month": return capital(now.toLocaleDateString("fr-FR", { month: "long", year: "numeric" }));
-    case "all": return "Toutes les ventes";
-    default: return "Période choisie";
-  }
+// Fiche détaillée d'un produit, dans une fenêtre au-dessus du tableau de bord
+// (même période ; flèches pour passer au produit précédent ou suivant).
+const openedProduct = ref(null);
+const productOpen = computed({
+  get: () => openedProduct.value !== null,
+  set: (v) => { if (!v) openedProduct.value = null; },
 });
-const periodDetail = computed(() => {
-  const fmt = (s) => new Date(s).toLocaleString("fr-FR", { day: "numeric", month: "long", hour: "2-digit", minute: "2-digit" });
-  if (preset.value === "7days") {
-    const s = new Date();
-    s.setDate(s.getDate() - 7);
-    return `Du ${longDate(s)} à maintenant`;
-  }
-  if (preset.value === "custom") {
-    return `${startDate.value ? "Du " + fmt(startDate.value) : "Depuis le début"} ${endDate.value ? "au " + fmt(endDate.value) : "à maintenant"}`;
-  }
-  if (preset.value === "today") return "Depuis minuit";
-  return eventStore.currentEvent ? `Événement : ${eventStore.currentEvent.name}` : "";
-});
-
-function toLocalInput(d) {
-  const pad = (n) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-}
-
-// Début de la période selon le bouton choisi ; la fin est « maintenant » :
-// les nouvelles ventes entrent donc dans les chiffres au fil de la journée.
-function presetStart(id) {
-  const now = new Date();
-  if (id === "today") return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  if (id === "7days") { const s = new Date(now); s.setDate(s.getDate() - 7); return s; }
-  if (id === "month") return new Date(now.getFullYear(), now.getMonth(), 1);
-  return null;
-}
-
-function setPreset(id) {
-  preset.value = id;
-  const s = presetStart(id);
-  startDate.value = s ? toLocalInput(s) : "";
-  endDate.value = "";
+const productIds = computed(() => sortedProducts.value.map((p) => p.product_id));
+function openProduct(id) {
+  openedProduct.value = id;
 }
 
 async function loadDashboard() {
-  const start = preset.value === "custom" ? startDate.value : presetStart(preset.value);
-  const { data } = await dashboardApi.overview(
-    eventStore.currentEventId,
-    start ? (start instanceof Date ? toLocalInput(start) : start) : null,
-    preset.value === "custom" ? endDate.value || null : null
-  );
+  const { start, end } = range();
+  const { data } = await dashboardApi.overview(eventStore.currentEventId, start, end);
   summary.value = data.summary;
   salesByHour.value = data.sales_by_hour;
   products.value = data.products_by_quantity;
+  byPayment.value = data.by_payment || [];
   timeline.value = data.timeline || { granularity: "day", points: [] };
 }
 
+async function loadExport() {
+  const { start, end } = range();
+  const { data } = await salesApi.exportData(eventStore.currentEventId, start, end);
+  return data;
+}
+
 watch(() => eventStore.currentEventId, loadDashboard);
-watch([startDate, endDate, preset], loadDashboard);
+watch([startDate, endDate, preset], () => loadDashboard().catch(() => {}));
 // Ventes faites sur ce PC ou un autre : chiffres et graphiques à jour tout seuls.
 onLiveChange(loadDashboard);
 
@@ -343,14 +363,49 @@ onMounted(async () => {
   flex: 1;
   min-height: 0;
 }
-.plist li {
+.plist li { border-bottom: 1px solid #f1f3f5; }
+.prow {
+  width: 100%;
+  background: none;
+  border: none;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: 0;
   display: grid;
-  grid-template-columns: 1.4rem 40px 1fr;
+  grid-template-columns: 1.4rem 40px 1fr 18px;
   gap: 0.6rem;
   align-items: center;
-  padding: 0.55rem 0;
-  border-bottom: 1px solid #f1f3f5;
+  padding: 0.55rem 0.35rem;
+  margin: 0 -0.35rem;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+  transition: background 0.15s;
 }
+.prow:hover { background: #f8f9fa; }
+.prow:hover .chev { color: #2f9e44; }
+.chev { color: #ced4da; }
+
+/* Encaissements par mode de paiement */
+.pay-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 0.75rem; }
+.pay-card {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0.7rem 0.85rem;
+  --c: #868e96;
+}
+.pay-card .v-icon { color: var(--c); }
+.pay-card > div { display: flex; flex-direction: column; }
+.pay-name { font-size: 0.82rem; color: #666; font-weight: 600; }
+.pay-card strong { font-size: 1.2rem; }
+.pay-card small { color: #888; font-size: 0.78rem; }
+.pay-card--especes { --c: #2f9e44; }
+.pay-card--carte { --c: #1c7ed6; }
+.pay-card--cheque { --c: #f08c00; }
 .rank { color: #999; font-weight: 700; font-size: 0.85rem; text-align: right; }
 .thumb { width: 40px; height: 40px; border-radius: 8px; object-fit: cover; }
 .thumb--empty { display: flex; align-items: center; justify-content: center; background: #f1f3f5; color: #868e96; font-weight: 800; }
@@ -372,5 +427,14 @@ onMounted(async () => {
   .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .kpi strong { font-size: 1.35rem; }
   .custom input { width: 100%; }
+}
+</style>
+
+<style>
+/* Fenêtre « fiche produit » (hors scoped : Vuetify la place à la racine). */
+.product-dialog-card {
+  border-radius: 16px !important;
+  overflow-y: auto !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3) !important;
 }
 </style>

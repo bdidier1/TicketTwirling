@@ -1,6 +1,6 @@
 <template>
-  <!-- Ventes dans le temps : CA de chaque heure (ou jour) en barres, et le CA
-       cumulé en courbe : on voit à la fois les pics et la progression. -->
+  <!-- Ventes dans le temps : CA de chaque heure (ou jour) en barres, ou CA
+       cumulé en courbe (mode "cumul"), chacun dans son propre graphique. -->
   <div class="chart-box">
     <Bar :data="chartData" :options="options" />
   </div>
@@ -16,18 +16,21 @@ import {
   LineController,
   LineElement,
   PointElement,
+  Filler,
   Tooltip,
   Legend,
 } from "chart.js";
 import { computed } from "vue";
 import { Bar } from "vue-chartjs";
 
-ChartJS.register(BarController, BarElement, CategoryScale, LinearScale, LineController, LineElement, PointElement, Tooltip, Legend);
+ChartJS.register(BarController, BarElement, CategoryScale, LinearScale, LineController, LineElement, PointElement, Filler, Tooltip, Legend);
 
 const props = defineProps({
   // [{ t: "2026-12-15 14:00" | "2026-12-15", revenue: "12.50", orders: 3 }]
   points: { type: Array, default: () => [] },
   granularity: { type: String, default: "hour" },
+  // "revenue" : CA de chaque heure ou jour (barres) ; "cumul" : CA cumulé (courbe).
+  mode: { type: String, default: "revenue" },
 });
 
 const euro = (v) => Number(v).toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
@@ -65,34 +68,42 @@ const series = computed(() => {
   return out;
 });
 
+const isCumul = computed(() => props.mode === "cumul");
+const period = computed(() => (props.granularity === "hour" ? "de l'heure" : "du jour"));
+
 const chartData = computed(() => {
-  let sum = 0;
-  const cumul = series.value.map((p) => (sum += Number(p.revenue)));
+  const labels = series.value.map((p) => p.label);
+  if (isCumul.value) {
+    let sum = 0;
+    return {
+      labels,
+      datasets: [
+        {
+          type: "line",
+          label: "CA cumulé",
+          data: series.value.map((p) => (sum += Number(p.revenue))),
+          borderColor: "#1c7ed6",
+          backgroundColor: "rgba(28, 126, 214, 0.12)",
+          fill: true,
+          borderWidth: 2.5,
+          pointRadius: series.value.length > 24 ? 0 : 3,
+          pointBackgroundColor: "#1c7ed6",
+          tension: 0.3,
+        },
+      ],
+    };
+  }
   return {
-    labels: series.value.map((p) => p.label),
+    labels,
     datasets: [
       {
-        type: "line",
-        label: "CA cumulé",
-        data: cumul,
-        yAxisID: "cumul",
-        borderColor: "#1c7ed6",
-        backgroundColor: "#1c7ed6",
-        borderWidth: 2.5,
-        pointRadius: series.value.length > 24 ? 0 : 3,
-        tension: 0.3,
-        order: 0,
-      },
-      {
         type: "bar",
-        label: props.granularity === "hour" ? "CA de l'heure" : "CA du jour",
+        label: `CA ${period.value}`,
         data: series.value.map((p) => Number(p.revenue)),
-        yAxisID: "ca",
         backgroundColor: "rgba(47, 158, 68, 0.8)",
         hoverBackgroundColor: "#2f9e44",
         borderRadius: 4,
         maxBarThickness: 46,
-        order: 1,
       },
     ],
   };
@@ -104,32 +115,25 @@ const options = computed(() => ({
   animation: { duration: 300 },
   interaction: { mode: "index", intersect: false },
   plugins: {
-    legend: { position: "bottom", labels: { usePointStyle: true, boxWidth: 8, padding: 16 } },
+    legend: { display: false },
     tooltip: {
       callbacks: {
         label: (ctx) => ` ${ctx.dataset.label} : ${euro(ctx.parsed.y)}`,
         afterBody: (items) => {
           const p = series.value[items[0]?.dataIndex];
-          return p ? `${p.orders} commande${p.orders > 1 ? "s" : ""}` : "";
+          if (!p) return "";
+          const orders = `${p.orders} commande${p.orders > 1 ? "s" : ""}`;
+          return isCumul.value ? `+ ${euro(p.revenue)} ${period.value} (${orders})` : orders;
         },
       },
     },
   },
   scales: {
     x: { grid: { display: false } },
-    ca: {
-      position: "left",
+    y: {
       beginAtZero: true,
       grid: { color: "#f1f3f5" },
       ticks: { callback: (v) => euro(v).replace(",00", "") },
-      title: { display: true, text: props.granularity === "hour" ? "CA par heure" : "CA par jour", color: "#2f9e44" },
-    },
-    cumul: {
-      position: "right",
-      beginAtZero: true,
-      grid: { display: false },
-      ticks: { callback: (v) => euro(v).replace(",00", "") },
-      title: { display: true, text: "CA cumulé", color: "#1c7ed6" },
     },
   },
 }));
@@ -138,6 +142,6 @@ const options = computed(() => ({
 <style scoped>
 .chart-box {
   position: relative;
-  height: 320px;
+  height: 280px;
 }
 </style>

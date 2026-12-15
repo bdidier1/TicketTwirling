@@ -80,12 +80,20 @@ fn now_secs() -> i64 {
         .unwrap_or(0)
 }
 
-pub fn create_token(secret: &str, expire_minutes: i64, username: &str) -> String {
+/// Empreinte courte du mot de passe enregistré : mise dans le jeton, elle
+/// change avec le mot de passe, ce qui coupe les anciennes sessions.
+pub fn password_stamp(password_hash: &str) -> String {
+    use sha2::Digest;
+    hex(&Sha256::digest(password_hash.as_bytes())[..8])
+}
+
+pub fn create_token(secret: &str, expire_minutes: i64, username: &str, stamp: &str) -> String {
     let now = now_secs();
     let header = r#"{"alg":"HS256","typ":"JWT"}"#;
     let payload = format!(
-        r#"{{"sub":{},"iat":{},"exp":{}}}"#,
+        r#"{{"sub":{},"pwd":{},"iat":{},"exp":{}}}"#,
         json_ascii(username),
+        json_ascii(stamp),
         now,
         now + expire_minutes * 60
     );
@@ -99,7 +107,8 @@ pub fn create_token(secret: &str, expire_minutes: i64, username: &str) -> String
 }
 
 /// Vérifie signature et expiration ; renvoie le pseudo (« sub »).
-pub fn decode_token(secret: &str, token: &str) -> Option<String> {
+/// Renvoie (pseudo, empreinte du mot de passe) si le jeton est valide.
+pub fn decode_token(secret: &str, token: &str) -> Option<(String, String)> {
     let parts: Vec<&str> = token.split('.').collect();
     let [h, p, sig] = parts.as_slice() else { return None };
     let expected = sign(secret, format!("{h}.{p}").as_bytes());
@@ -118,7 +127,9 @@ pub fn decode_token(secret: &str, token: &str) -> Option<String> {
     if exp < now_secs() {
         return None;
     }
-    payload.get("sub").and_then(|s| s.as_str()).map(str::to_string)
+    let sub = payload.get("sub").and_then(|s| s.as_str())?.to_string();
+    let stamp = payload.get("pwd").and_then(|s| s.as_str())?.to_string();
+    Some((sub, stamp))
 }
 
 #[cfg(test)]
@@ -134,8 +145,8 @@ mod tests {
 
     #[test]
     fn token_roundtrip() {
-        let t = create_token("k", 10, "Élodie");
-        assert_eq!(decode_token("k", &t).as_deref(), Some("Élodie"));
+        let t = create_token("k", 10, "Élodie", "ab12");
+        assert_eq!(decode_token("k", &t), Some(("Élodie".to_string(), "ab12".to_string())));
         assert!(decode_token("x", &t).is_none());
     }
 }

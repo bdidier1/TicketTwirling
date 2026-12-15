@@ -270,11 +270,26 @@ impl Caisse {
             .map(|a| a.iter().take(50).cloned().collect())
             .unwrap_or_default();
         let mut postes = self.postes.lock().unwrap_or_else(|e| e.into_inner());
+        // Pas de liste sans fin : on oublie les caisses muettes, et 32 au plus.
+        postes.retain(|_, p| p.vu.elapsed() < Duration::from_secs(600));
+        if postes.len() >= 32 && !postes.contains_key(id) {
+            return detail(StatusCode::TOO_MANY_REQUESTS, "Trop de caisses déclarées.");
+        }
         postes.insert(
             id.chars().take(64).collect(),
             Poste { nom: nom.chars().take(64).collect(), url: format!("http://{ip}:{port}"), imprimantes, vu: Instant::now() },
         );
         json_resp(StatusCode::OK, &json!({ "ok": true, "nom": computer_name(), "version": update::VERSION }))
+    }
+
+    /// Vrai si cette adresse est celle d'une caisse secondaire déclarée.
+    pub fn is_known_poste(&self, ip: IpAddr) -> bool {
+        let ip = match ip {
+            IpAddr::V6(v6) => v6.to_ipv4_mapped().map(IpAddr::V4).unwrap_or(IpAddr::V6(v6)),
+            v4 => v4,
+        };
+        let prefix = format!("http://{ip}:");
+        self.postes.lock().unwrap_or_else(|e| e.into_inner()).values().any(|p| p.url.starts_with(&prefix))
     }
 
     /// Tous les PC et leurs imprimantes (caisse principale d'abord).
@@ -495,8 +510,20 @@ impl Caisse {
         };
         parts.uri = uri;
         parts.version = axum::http::Version::HTTP_11;
-        for h in [header::HOST, header::CONNECTION, HeaderName::from_static("keep-alive"), header::TE, header::UPGRADE] {
+        for h in [
+            header::HOST,
+            header::CONNECTION,
+            HeaderName::from_static("keep-alive"),
+            header::TE,
+            header::UPGRADE,
+            header::ORIGIN,
+            header::REFERER,
+        ] {
             parts.headers.remove(h);
+        }
+        // La caisse principale note sur quelle caisse la vente a été faite.
+        if let Ok(v) = axum::http::HeaderValue::from_str(&computer_name()) {
+            parts.headers.insert(HeaderName::from_static("x-tt-poste"), v);
         }
         // Envois d'images : plus de temps.
         let wait = if parts.method == Method::GET { 20 } else { 60 };
@@ -535,7 +562,7 @@ impl Caisse {
                 ("GET", "/api/printer/printers") => {
                     self.check_auth(base, auth.as_ref()).await?;
                     let mut list = tokio::task::spawn_blocking(|| local_printers("secondaire")).await.unwrap_or_default();
-                    if let Ok((status, postes, _)) = self.call_json(base, Method::GET, "/api/caisse/postes", None, None).await {
+                    if let Ok((status, postes, _)) = self.call_json(base, Method::GET, "/api/caisse/postes", auth.as_ref(), None).await {
                         if status.is_success() {
                             let me = computer_name();
                             for p in postes.as_array().into_iter().flatten() {

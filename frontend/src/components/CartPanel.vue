@@ -74,8 +74,27 @@
       <span class="cart-total-amount">{{ toCurrency(total) }}</span>
     </div>
 
-    <!-- ── Rendu de monnaie ──────────────────────────────────────────────── -->
-    <div v-if="total > 0" class="cash-block">
+    <!-- ── Mode de paiement ──────────────────────────────────────────────── -->
+    <div v-if="total > 0 && payments" class="pay-block">
+      <p class="pay-label">
+        <v-icon size="15">mdi-wallet-outline</v-icon>
+        Paiement
+      </p>
+      <div class="pay-toggle">
+        <button
+          v-for="p in PAYMENTS"
+          :key="p.id"
+          :class="['pay-btn', { 'pay-active': payment === p.id }]"
+          @click="payment = p.id"
+        >
+          <v-icon size="18">{{ p.icon }}</v-icon>
+          {{ p.label }}
+        </button>
+      </div>
+    </div>
+
+    <!-- ── Rendu de monnaie (espèces) ────────────────────────────────────── -->
+    <div v-if="total > 0 && cashChange && (!payments || payment === 'especes')" class="cash-block">
       <label class="cash-label" for="cash-received">
         <v-icon size="16">mdi-cash</v-icon>
         Montant reçu du client
@@ -200,6 +219,7 @@
 <script setup>
 import { computed, ref, watch } from "vue";
 import { toCurrency } from "../utils/currency";
+import { PAYMENTS } from "../utils/payment";
 import { lineKeyOf } from "../stores/posStore";
 
 const props = defineProps({
@@ -208,11 +228,23 @@ const props = defineProps({
   busy: { type: Boolean, default: false },
   // Affiche le bouton de saisie vocale (bêta).
   voice: { type: Boolean, default: false },
+  // Fonctions choisies pour l'événement : mode de paiement, rendu de monnaie.
+  payments: { type: Boolean, default: true },
+  cashChange: { type: Boolean, default: true },
 });
 
 const emit = defineEmits(["remove", "checkout", "change-qty", "voice"]);
 
 const printMode = ref("global");
+
+/* ── Mode de paiement : espèces par défaut, remis à zéro après chaque vente ── */
+const payment = ref("especes");
+watch(
+  () => props.items.length,
+  (n) => {
+    if (n === 0) payment.value = "especes";
+  }
+);
 
 /* ── Rendu de monnaie ─────────────────────────────────────────────────────── */
 const received = ref("");
@@ -369,7 +401,8 @@ function onQtyInput(lineKey, quantity) {
 }
 
 function doCheckout() {
-  emit("checkout", printMode.value);
+  // Sans choix du paiement (désactivé) ou commande offerte : non précisé.
+  emit("checkout", printMode.value, props.total > 0 && props.payments ? payment.value : null);
 }
 </script>
 
@@ -412,6 +445,37 @@ function doCheckout() {
   letter-spacing: -0.01em;
   color: #000;
 }
+
+/* ── Mode de paiement ───────────────────────────────────────────────────── */
+.pay-block { margin-top: 0.9rem; }
+.pay-label {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  margin: 0 0 0.4rem;
+  font-weight: 700;
+  font-size: 0.9rem;
+  color: #444;
+}
+.pay-toggle {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.35rem;
+}
+.pay-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.15rem;
+  background: #fff;
+  border: 1.5px solid #ced4da;
+  color: #444;
+  border-radius: 8px;
+  padding: 0.45rem 0.2rem;
+  font-size: 0.8rem;
+  font-weight: 700;
+}
+.pay-btn.pay-active { background: #ebfbee; border-color: #2f9e44; color: #2b8a3e; }
 
 /* ── Rendu de monnaie ───────────────────────────────────────────────────── */
 .cash-block {

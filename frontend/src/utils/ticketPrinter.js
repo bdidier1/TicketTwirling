@@ -195,6 +195,8 @@ export const TICKET_CSS = `
   .t-meta { font-size: 10px; text-align: center; margin: 2mm 0 1mm; }
   .t-footer { font-size: 10px; text-align: center; margin: 0.5mm 0; }
   .t-attention { font-size: 10px; font-weight: 700; text-align: center; margin-top: 0.5mm; }
+  .t-partners { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2mm 4mm; margin-top: 3mm; }
+  .t-partners img { width: 20mm; max-height: 12mm; object-fit: contain; filter: grayscale(1); }
   /* Bouton fermer — masqué à l'impression */
   .close-btn {
     position: fixed; top: 8px; right: 8px;
@@ -225,14 +227,15 @@ function formatDate(dateValue) {
 let ticketHeader = null;
 
 export function setTicketHeader(header) {
-  ticketHeader = header && (header.logoUrl || header.text) ? header : null;
+  ticketHeader = header || null;
 }
 
 function defaultLogoUrl() {
   return new URL("../assets/twirling-logo.png", import.meta.url).href;
 }
 
-function buildHeaderHtml() {
+function buildHeaderHtml(h = ticketHeader) {
+  const ticketHeader = h;
   const logo = ticketHeader?.logoUrl || defaultLogoUrl();
   let textHtml;
   if (ticketHeader?.text && ticketHeader.text.trim()) {
@@ -249,10 +252,43 @@ function buildHeaderHtml() {
       `<div class="t-org">Twirling Club Belfortain</div>` +
       `<div class="t-subtitle">Point de Vente</div>`;
   }
+  const showLogo = ticketHeader?.showLogo !== false;
   return `
     <div class="t-header">
-      <img src="${escapeHtml(logo)}" class="t-logo" alt="" />
+      ${showLogo ? `<img src="${escapeHtml(logo)}" class="t-logo" alt="" />` : ""}
       ${textHtml}
+    </div>
+  `;
+}
+
+// Bas du ticket : numéro, message de l'événement, mention de validité, partenaires.
+function buildFooterHtml(num, dateStr, qty, h = ticketHeader) {
+  const lines = String(h?.footerText || "").split("\n").map((s) => s.trim()).filter(Boolean);
+  const first = lines.shift() || "Merci pour votre soutien";
+  const partners = h?.partners || [];
+  return `
+      <div class="t-meta">N&deg;&nbsp;${escapeHtml(num)} du ${escapeHtml(dateStr)}</div>
+      <div class="t-footer">${qty}&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;${escapeHtml(first)}</div>
+      ${lines.map((l) => `<div class="t-footer">${escapeHtml(l)}</div>`).join("")}
+      ${h?.validity === false ? "" : `<div class="t-attention">ATTENTION - validit&eacute; ticket/date en titre</div>`}
+      ${partners.length ? `<div class="t-partners">${partners.map((p) => `<img src="${escapeHtml(p)}" alt="" />`).join("")}</div>` : ""}
+  `;
+}
+
+/** Ticket d'exemple pour l'aperçu des réglages d'un événement. */
+export function buildSampleTicket(layout) {
+  const date = new Date().toLocaleString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" }).replace(",", "");
+  return `
+    <div class="ticket">
+      ${buildHeaderHtml(layout)}
+      <hr class="t-sep" />
+      <div class="t-all-items">
+        <div class="t-item"><div class="t-item-name">2 Crêpe au sucre</div><div class="t-item-detail">2 x 2,50 € = 5,00 €</div></div>
+        <div class="t-item"><div class="t-item-name">1 Café</div><div class="t-item-detail">1 x 1,20 € = 1,20 €</div></div>
+      </div>
+      <hr class="t-sep" /><div class="t-total">TOTAL : 6,20 €</div>
+      <hr class="t-sep" />
+      ${buildFooterHtml("00042", date, 3, layout)}
     </div>
   `;
 }
@@ -314,9 +350,7 @@ export function buildGlobalTicketSection(ticketData) {
       ${itemsHtml}
       ${totalLine && !isSingleProduct ? `<hr class="t-sep" /><div class="t-total">${escapeHtml(totalLine)}</div>` : ""}
       <hr class="t-sep" />
-      <div class="t-meta">N&deg;&nbsp;${escapeHtml(num)} du ${escapeHtml(rawDate)}</div>
-      <div class="t-footer">1&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Merci pour votre soutien</div>
-      <div class="t-attention">ATTENTION - validit&eacute; ticket/date en titre</div>
+      ${buildFooterHtml(num, rawDate, 1)}
     </div>
   `;
 }
@@ -334,9 +368,7 @@ export function buildPerProductSection(cartItem, saleId, dateStr, index) {
       <div class="t-product">${qty} ${escapeHtml(cartItem.name || "")}</div>
       <div class="t-detail">${qty} x ${price}&nbsp;&euro; = ${lineTotal}&nbsp;&euro;</div>
       <hr class="t-sep" />
-      <div class="t-meta">N&deg;&nbsp;${escapeHtml(num)} du ${escapeHtml(dateStr)}</div>
-      <div class="t-footer">${qty}&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;Merci pour votre soutien</div>
-      <div class="t-attention">ATTENTION - validit&eacute; ticket/date en titre</div>
+      ${buildFooterHtml(num, dateStr, qty)}
     </div>
   `;
 }
