@@ -213,7 +213,15 @@ fn install(p: &Paths, c: Choices) -> Result<Value, String> {
     }
     let holder = match licence::holder(&p.data_dir) {
         Some(h) => h,
-        None => licence::save(&p.data_dir, &key)?,
+        None => match (&c.key, &c.licence_from) {
+            (Some(k), _) => licence::save(&p.data_dir, k)?,
+            // Licence d'une ancienne copie sur ce même PC : recopiée telle quelle.
+            (None, Some(_)) => {
+                std::fs::write(p.data_dir.join(licence::FILE), &key).map_err(|e| format!("copie de la licence impossible : {e}"))?;
+                licence::holder(&p.data_dir).ok_or("La licence de l'ancienne copie n'est pas valable sur ce PC.")?
+            }
+            (None, None) => licence::save(&p.data_dir, &key)?,
+        },
     };
 
     let mut warnings = Vec::new();

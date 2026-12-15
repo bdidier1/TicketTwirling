@@ -7,6 +7,9 @@ cd /d "%~dp0"
 ::  Cree la cle d activation d un PC (reserve a l auteur).
 ::  La personne vous envoie le « code PC » affiche par TicketTwirling ;
 ::  vous lui renvoyez la cle creee ici. Une cle ne marche que sur ce PC.
+::  Tapez * a la place du code PC pour une cle UNIVERSELLE : elle active
+::  n'importe quel PC, mais seulement jusqu'a la date limite choisie
+::  (les PC deja actives continuent ensuite de fonctionner).
 ::
 ::  Necessite licence-cle-privee.txt (a cote de ce fichier) : ne le partagez
 ::  jamais et gardez-en une copie a l abri. Sans lui, plus de nouvelles cles.
@@ -27,14 +30,21 @@ if not exist "%EXE%" (
 echo.
 set "CODE="
 set "NOM="
-set /p "CODE=Code PC recu (XXXX-XXXX-XXXX-XXXX) : "
+set "DATE_MAX="
+set /p "CODE=Code PC recu (XXXX-XXXX-XXXX-XXXX, ou * pour une cle universelle) : "
+if "%CODE%"=="*" set /p "DATE_MAX=Activable jusqu'au (JJ/MM/AAAA) : "
 set /p "NOM=Nom du club ou de la personne : "
 set "KEY="
-for /f "delims=" %%k in ('"%EXE%" --generer-licence "%~dp0licence-cle-privee.txt" "%CODE%" %NOM%') do set "KEY=%%k"
+if "%CODE%"=="*" (
+    for /f "delims=" %%k in ('"%EXE%" --generer-licence-universelle "%~dp0licence-cle-privee.txt" "%DATE_MAX%" %NOM%') do set "KEY=%%k"
+) else (
+    for /f "delims=" %%k in ('"%EXE%" --generer-licence "%~dp0licence-cle-privee.txt" "%CODE%" %NOM%') do set "KEY=%%k"
+)
 if not defined KEY (
-    echo La cle n a pas pu etre creee : verifiez le code PC et le nom.
+    echo La cle n a pas pu etre creee : verifiez le code PC ^(ou la date^) et le nom.
     goto :again
 )
+if "%CODE%"=="*" set "CODE=universelle jusqu'au %DATE_MAX%"
 echo.
 echo Cle d activation pour %NOM% :
 echo.

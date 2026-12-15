@@ -499,6 +499,21 @@ fn main() {
         }
         return;
     }
+    // Clé universelle : --generer-licence-universelle <cle-privee.txt> <JJ/MM/AAAA> <Nom>
+    if let Some(pos) = args.iter().position(|a| a == "--generer-licence-universelle") {
+        winui::attach_console();
+        let private = args.get(pos + 1).map(std::path::PathBuf::from).unwrap_or_default();
+        let deadline = args.get(pos + 2).cloned().unwrap_or_default();
+        let holder = args.iter().skip(pos + 3).cloned().collect::<Vec<_>>().join(" ");
+        match licence::generate_universal(&private, &deadline, &holder) {
+            Ok(key) => println!("{key}"),
+            Err(e) => {
+                eprintln!("ERREUR : {e}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
     // Code PC de cette machine (à envoyer pour obtenir une clé).
     if args.iter().any(|a| a == "--code-pc") {
         winui::attach_console();
