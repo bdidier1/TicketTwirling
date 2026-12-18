@@ -259,8 +259,13 @@ video {
 /* ── Grilles ─────────────────────────────────────────────────────────────── */
 .grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  /* minmax(0, 1fr) : une colonne ne s'élargit jamais au-delà de l'écran à cause
+     d'un contenu large (sinon, sur téléphone, le côté droit est coupé). */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 1.5rem;
+}
+.grid-2 > * {
+  min-width: 0;
 }
 
 .stack {
@@ -589,7 +594,7 @@ small.error {
   }
 
   .grid-2 {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .panel {
@@ -788,3 +793,13 @@ button.btn-voice-products:disabled { opacity: 0.55; }
 button.voice-btn--products { border-color: #5f3dc4 !important; color: #5f3dc4 !important; }
 button.voice-btn--cart { border-color: #2f9e44 !important; color: #2b8a3e !important; }
 button.voice-btn--cart .beta-badge { background: #2b8a3e; }
+
+/* Page Caisse sur grand écran : la fenêtre ne défile pas, seules les sections
+   Produits et Panier défilent (classe posée par CheckoutView). */
+html.checkout-fixed,
+html.checkout-fixed body {
+  overflow: hidden;
+}
+html.checkout-fixed main {
+  padding-bottom: 0;
+}

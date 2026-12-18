@@ -21,7 +21,7 @@
     </p>
 
     <div v-else class="table-scroll">
-      <table class="table-card" style="margin-bottom: 0.75rem">
+      <table class="table-card cart-table" style="margin-bottom: 0.75rem">
         <thead>
           <tr>
             <th>Produit</th>
@@ -33,13 +33,13 @@
         </thead>
         <tbody>
           <tr v-for="item in items" :key="lineKeyOf(item)">
-            <td data-label="Produit" style="font-weight: 600">
+            <td data-label="Produit" class="cart-name" style="font-weight: 600">
               {{ item.name }}
               <span v-if="item.free" class="gift-badge">
                 <v-icon size="12">mdi-gift</v-icon> Offert
               </span>
             </td>
-            <td data-label="Qté">
+            <td data-label="Qté" class="cart-qty">
               <input
                 style="max-width: 72px"
                 type="number"
@@ -48,16 +48,17 @@
                 @input="onQtyInput(lineKeyOf(item), $event.target.value)"
               />
             </td>
-            <td data-label="Prix">{{ toCurrency(item.unitPrice) }}</td>
-            <td data-label="Sous-total" style="font-weight: 600">{{ toCurrency(item.lineTotal) }}</td>
-            <td>
+            <td data-label="Prix" class="cart-unit">{{ toCurrency(item.unitPrice) }}</td>
+            <td data-label="Sous-total" class="cart-sub" style="font-weight: 600">{{ toCurrency(item.lineTotal) }}</td>
+            <td class="cart-remove">
               <button
                 class="btn-danger"
                 style="display: flex; align-items: center; gap: 0.3rem"
+                title="Retirer du panier"
                 @click="$emit('remove', lineKeyOf(item))"
               >
                 <v-icon size="15">mdi-trash-can</v-icon>
-                Retirer
+                <span class="remove-label">Retirer</span>
               </button>
             </td>
           </tr>
@@ -203,7 +204,8 @@
       </p>
     </div>
 
-    <!-- Valider -->
+    <!-- Valider : reste visible en bas du panier en caisse -->
+    <div class="cart-footer">
     <button
       class="btn-success"
       style="margin-top: 1rem; display: flex; align-items: center; justify-content: center; gap: 0.5rem; padding: 0.8rem 1rem; font-size: 1rem"
@@ -212,7 +214,9 @@
     >
       <v-icon size="20">mdi-check-bold</v-icon>
       {{ busy ? "Validation en cours…" : "Valider la commande" }}
+      <span v-if="!busy && items.length" class="validate-total">{{ toCurrency(total) }}</span>
     </button>
+    </div>
   </section>
 </template>
 
@@ -422,6 +426,18 @@ function doCheckout() {
   vertical-align: middle;
 }
 
+.cart-footer {
+  display: flex;
+  flex-direction: column;
+  background: var(--panel, #fff);
+}
+.validate-total {
+  margin-left: 0.35rem;
+  padding: 0.1rem 0.5rem;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.22);
+  font-weight: 800;
+}
 .cart-total-block {
   display: flex;
   align-items: center;
@@ -771,5 +787,39 @@ function doCheckout() {
     min-height: 44px;
     font-size: 0.9rem;
   }
+}
+
+/* ── Téléphone : une ligne compacte par article ──────────────────────────
+   Nom, quantité, sous-total et corbeille sur la même ligne. */
+@media (max-width: 640px) {
+  .cart-table.table-card tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto auto;
+    grid-template-areas: "name qty sub del";
+    align-items: center;
+    gap: 0.35rem 0.6rem;
+    padding: 0.55rem 0.65rem;
+    margin-bottom: 0.45rem;
+  }
+  .cart-table.table-card td {
+    display: block;
+    border: none;
+    padding: 0;
+  }
+  .cart-table.table-card td::before {
+    display: none;
+  }
+  .cart-table .cart-name { grid-area: name; font-size: 0.92rem; overflow-wrap: anywhere; line-height: 1.25; }
+  .cart-table .cart-qty { grid-area: qty; }
+  .cart-table .cart-qty input { width: 54px; min-height: 38px; padding: 0.3rem 0.5rem; }
+  .cart-table .cart-unit { display: none !important; }
+  .cart-table .cart-sub { grid-area: sub; text-align: right; font-size: 0.95rem; min-width: 3.6rem; }
+  .cart-table .cart-remove { grid-area: del; }
+  .cart-table .cart-remove button { padding: 0.45rem 0.6rem; min-height: 38px; }
+  .cart-table .remove-label { display: none; }
+
+  .cart-total-label { font-size: 1rem; }
+  .cart-total-amount { font-size: 1.6rem; }
+  .pay-btn { padding: 0.45rem 0.2rem; font-size: 0.82rem; min-width: 0; }
 }
 </style>

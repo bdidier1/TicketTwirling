@@ -269,6 +269,7 @@ pub fn route(app: &App, path: &str, req: &Req) -> Option<ApiResult> {
             put => update_event(app, req, id),
             delete => delete_event(app, req, id),
         ),
+        ["api", "events", id, "copy-products"] => pick!(post => copy_products(app, req, id)),
 
         ["api", "products"] => pick!(get => list_products(app, req), post => create_product(app, req)),
         ["api", "products", id] => pick!(
@@ -359,8 +360,7 @@ static LOGIN_FAILS: std::sync::LazyLock<Mutex<HashMap<String, Attempts>>> =
 /// Attente imposée après des échecs : 5 essais libres, puis 30 s entre deux
 /// essais, puis 5 min au-delà de 10 (par compte et par appareil, et 30 échecs
 /// par appareil tous comptes confondus).
-fn login_wait(keys: &[String]) -> Option<u64> {
-    let map = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+fn login_wait_in(map: &HashMap<String, Attempts>, keys: &[String]) -> Option<u64> {
     keys.iter()
         .enumerate()
         .filter_map(|(i, k)| {
@@ -373,8 +373,25 @@ fn login_wait(keys: &[String]) -> Option<u64> {
         .max()
 }
 
-fn login_result(keys: &[String], success: bool) {
+fn login_wait(keys: &[String]) -> Option<u64> {
+    let map = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    login_wait_in(&map, keys)
+}
+
+/// Après vérification du mot de passe : contrôle du blocage et comptage de
+/// l'essai d'un seul coup (sous le même verrou). Des centaines d'essais envoyés
+/// au même instant n'obtiennent donc pas tous une réponse : passé la limite,
+/// même un mot de passe juste reçoit « trop d'essais ».
+fn login_finish(keys: &[String], success: bool) -> Option<u64> {
     let mut map = LOGIN_FAILS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(wait) = login_wait_in(&map, keys) {
+        return Some(wait);
+    }
+    count_attempt(&mut map, keys, success);
+    None
+}
+
+fn count_attempt(map: &mut HashMap<String, Attempts>, keys: &[String], success: bool) {
     // Ménage : les échecs vieux de plus de 15 minutes sont oubliés.
     map.retain(|_, a| a.last.elapsed().as_secs() < 900);
     for k in keys {
@@ -440,9 +457,12 @@ fn login(app: &App, req: &Req) -> ApiResult {
     c.finish()?;
     let username = username.unwrap().trim().to_string();
     let keys = [format!("{}|{}", req.peer, py_lower(&username)), req.peer.to_string()];
-    if let Some(wait) = login_wait(&keys) {
+    let too_many = |wait: u64| {
         let when = if wait >= 60 { format!("{} min", wait.div_ceil(60)) } else { format!("{wait} s") };
-        return Err(ApiError::new(429, format!("Trop d'essais de mot de passe. Réessayez dans {when}.")));
+        ApiError::new(429, format!("Trop d'essais de mot de passe. Réessayez dans {when}."))
+    };
+    if let Some(wait) = login_wait(&keys) {
+        return Err(too_many(wait));
     }
 
     let user = {
@@ -453,7 +473,9 @@ fn login(app: &App, req: &Req) -> ApiResult {
         .as_ref()
         .map(|u| auth::verify_password(&password.unwrap(), &u.password_hash))
         .unwrap_or(false);
-    login_result(&keys, valid);
+    if let Some(wait) = login_finish(&keys, valid) {
+        return Err(too_many(wait));
+    }
     match (valid, user) {
         (true, Some(u)) => ok(token_response(app, &u.username, &u.role, &u.password_hash)),
         _ => Err(ApiError::new(401, "Identifiants incorrects.")),
@@ -905,6 +927,111 @@ fn delete_event(app: &App, req: &Req, raw_id: &str) -> ApiResult {
     // Suppression « douce » : ventes et historique conservés.
     conn.execute("UPDATE events SET is_active = 0 WHERE id = ?1", [id])?;
     no_content()
+}
+
+/// Copie les produits d'un autre événement dans celui-ci.
+/// mode « add » : ajoutés à ceux déjà là (un nom déjà présent est laissé tel quel) ;
+/// mode « replace » : les produits actuels sont retirés (ventes conservées) puis remplacés.
+fn copy_products(app: &App, req: &Req, raw_id: &str) -> ApiResult {
+    let conn = app.conn();
+    let current = require_auth(app, &conn, req)?;
+    let target = int_param("path", "event_id", raw_id)?;
+    let body = req.json()?;
+    let b = [json!("body")];
+    let mut c = Checker::new();
+    let source = c.req_int(&body, &b, "source_event_id", Some(0), None, None);
+    let copy_stock = c.bool_or(&body, &b, "copy_stock", true);
+    c.finish()?;
+    let source = source.unwrap();
+    let replace = match body.get("mode").and_then(Value::as_str).unwrap_or("add") {
+        "add" => false,
+        "replace" => true,
+        _ => return Err(ApiError::new(422, "Mode inconnu : « add » ou « replace » attendu.")),
+    };
+    // Produits choisis (tous ceux de l'événement source si absent).
+    let chosen: Option<Vec<i64>> = match body.get("product_ids") {
+        None | Some(Value::Null) => None,
+        Some(Value::Array(a)) if a.len() <= 1000 => Some(
+            a.iter()
+                .map(|v| v.as_i64().ok_or_else(|| ApiError::new(422, "product_ids : liste de numéros attendue.")))
+                .collect::<Result<_, _>>()?,
+        ),
+        _ => return Err(ApiError::new(422, "product_ids : liste de numéros attendue.")),
+    };
+    if source == target {
+        return Err(ApiError::new(422, "Choisissez un autre événement que celui-ci."));
+    }
+    assert_event_access(&conn, Some(target), &current)?;
+    assert_event_access(&conn, Some(source), &current)?;
+
+    struct Src {
+        id: i64,
+        name: String,
+        image: Option<String>,
+        price: rusqlite::types::Value,
+        stock: i64,
+        deposit: bool,
+    }
+    let mut stmt = conn.prepare(
+        "SELECT id, name, image_url, price, stock_quantity, has_deposit FROM products          WHERE event_id = ?1 AND is_active = 1 ORDER BY name",
+    )?;
+    let products = stmt
+        .query_map([source], |r| {
+            Ok(Src {
+                id: r.get(0)?,
+                name: r.get(1)?,
+                image: r.get(2)?,
+                price: r.get(3)?,
+                stock: r.get(4)?,
+                deposit: get_bool(r, 5)?,
+            })
+        })?
+        .collect::<Result<Vec<_>, _>>()?;
+    drop(stmt);
+    let products: Vec<Src> = match &chosen {
+        Some(ids) => products.into_iter().filter(|p| ids.contains(&p.id)).collect(),
+        None => products,
+    };
+    if products.is_empty() {
+        return Err(ApiError::new(422, "Aucun produit à copier."));
+    }
+
+    let tx = conn.unchecked_transaction()?;
+    let mut removed = 0usize;
+    if replace {
+        let ids: Vec<(i64, String)> = tx
+            .prepare("SELECT id, name FROM products WHERE event_id = ?1 AND is_active = 1")?
+            .query_map([target], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<_, _>>()?;
+        for (id, name) in ids {
+            // Comme une suppression : désactivé et renommé, ventes conservées.
+            let suffix = format!("__del{id}");
+            let keep = 120usize.saturating_sub(suffix.chars().count());
+            let new_name: String = name.chars().take(keep).collect::<String>() + &suffix;
+            tx.execute("UPDATE products SET is_active = 0, name = ?1 WHERE id = ?2", params![new_name, id])?;
+            removed += 1;
+        }
+    }
+    let now = DateTime::now_utc().to_db();
+    let (mut copied, mut skipped) = (0usize, Vec::new());
+    for p in &products {
+        let exists: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM products WHERE event_id = ?1 AND name = ?2)",
+            params![target, p.name],
+            |r| r.get(0),
+        )?;
+        if exists {
+            skipped.push(p.name.clone());
+            continue;
+        }
+        tx.execute(
+            "INSERT INTO products (event_id, name, image_url, price, stock_quantity, is_active, has_deposit, created_at)              VALUES (?1, ?2, ?3, ?4, ?5, 1, ?6, ?7)",
+            params![target, p.name, p.image, p.price, if copy_stock { p.stock } else { 0 }, p.deposit, now],
+        )?;
+        copied += 1;
+    }
+    tx.commit()?;
+    ok(json!({ "copied": copied, "skipped": skipped, "removed": removed }))
 }
 
 // ---------------------------------------------------------------------------

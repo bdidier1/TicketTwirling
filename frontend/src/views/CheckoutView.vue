@@ -1,4 +1,5 @@
 <template>
+  <div ref="pageEl" class="checkout-page" :class="{ 'is-fixed': pageHeight }" :style="pageHeight ? { height: pageHeight + 'px' } : null">
   <!-- ── En-tête ─────────────────────────────────────────────────────────── -->
   <section class="panel" style="margin-bottom: 1rem">
     <div class="top-actions">
@@ -40,7 +41,7 @@
   <div class="grid-2">
 
     <!-- ── Produits disponibles ──────────────────────────────────────────── -->
-    <section class="panel">
+    <section class="panel products-panel">
       <div class="top-actions" style="margin-bottom: 0.85rem">
         <h2 style="display: flex; align-items: center; gap: 0.5rem; margin: 0">
           <v-icon size="22">mdi-package-variant</v-icon>
@@ -169,6 +170,102 @@
         @checkout="checkout"
         @voice="voiceCartOpen = true"
       />
+
+      <!-- ── Commande validée ────────────────────────────────────────────────── -->
+      <section v-if="lastSaleId" class="panel" style="margin-top: 1rem; border-left: 4px solid #2f9e44">
+        <h3 style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0; color: #2f9e44">
+          <v-icon color="success" size="22">mdi-check-circle</v-icon>
+          Commande validée
+        </h3>
+        <p style="margin: 0 0 1rem; color: #444">
+          Numéro de ticket : <strong>#{{ lastSaleId }}</strong>
+          <span v-if="savedPrintMode === 'per-product'" style="margin-left:0.5rem;font-size:0.85rem;color:#666">
+            ({{ savedCartSnapshot.length }} tickets séparés)
+          </span>
+        </p>
+
+        <!-- Aperçu visuel du/des ticket(s) -->
+        <div v-if="previewSections.length" class="ticket-previews">
+          <p class="preview-label">
+            <v-icon size="15">mdi-eye-outline</v-icon>
+            Aperçu : exactement ce qui sera imprimé
+          </p>
+          <div class="previews-grid">
+            <div v-for="(html, i) in previewSections" :key="i" class="preview-item">
+              <span v-if="previewSections.length > 1" class="preview-num">
+                Ticket {{ i + 1 }} / {{ previewSections.length }}
+              </span>
+              <TicketPreview :html="html" />
+            </div>
+          </div>
+        </div>
+
+        <!-- Statut d'impression -->
+        <div v-if="printStatus" class="print-status" :class="`ps-${printStatus.status}`">
+          <v-icon size="18">{{ printStatusIcon }}</v-icon>
+          <div>
+            <strong>{{ printStatusLabel }}</strong>
+            <div style="font-size:0.85rem">{{ printStatus.message }}</div>
+            <div v-if="printStatus.queued_jobs > 0" style="font-size:0.82rem;margin-top:2px">
+              {{ printStatus.queued_jobs }} ticket(s) en file d'attente sur l'imprimante.
+            </div>
+          </div>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap">
+          <button
+            class="btn-success"
+            style="display: flex; align-items: center; gap: 0.4rem"
+            :disabled="printing"
+            @click="printTicket"
+          >
+            <v-icon size="16">{{ printing ? 'mdi-loading mdi-spin' : 'mdi-printer' }}</v-icon>
+            {{ printing ? 'Impression…' : (isPrinted ? 'Réimprimer' : 'Imprimer') }}
+          </button>
+          <button
+            class="secondary"
+            style="display: flex; align-items: center; gap: 0.4rem"
+            @click="showPrintHelp = !showPrintHelp"
+          >
+            <v-icon size="16">mdi-help-circle-outline</v-icon>
+            Ticket non imprimé ?
+          </button>
+          <button
+            class="secondary"
+            style="display: flex; align-items: center; gap: 0.4rem"
+            @click="nextOrder"
+          >
+            <v-icon size="16">mdi-cart-plus</v-icon>
+            Nouvelle commande
+          </button>
+        </div>
+
+        <!-- Aide / diagnostic d'impression -->
+        <div v-if="showPrintHelp" class="print-help">
+          <p style="font-weight:700;margin:0 0 0.4rem;display:flex;align-items:center;gap:0.4rem">
+            <v-icon size="16">{{ printStatusIcon }}</v-icon> État de l'impression : {{ printStatusLabel || 'aucune impression lancée' }}
+          </p>
+          <p v-if="printStatus" style="margin:0 0 0.4rem">{{ printStatus.message }}</p>
+          <ul style="margin:0 0 0.5rem;padding-left:1.2rem;font-size:0.9rem;color:#444">
+            <li v-if="printStatus && printStatus.queued_jobs > 0">
+              <strong>{{ printStatus.queued_jobs }} ticket(s) en file d'attente</strong> : l'imprimante est occupée, hors ligne, ou en panne de papier. Vérifiez-la.
+            </li>
+            <li v-if="!printStatus || printStatus.status === 'error'">
+              Vérifiez que l'imprimante est <strong>allumée</strong> et bien <strong>sélectionnée</strong> dans Paramètres → Configuration.
+            </li>
+            <li>Vous pouvez cliquer sur <strong>« Réimprimer »</strong> pour renvoyer le ticket.</li>
+          </ul>
+          <RouterLink to="/settings">
+            <button class="secondary" style="display:flex;align-items:center;gap:0.35rem;font-size:0.85rem">
+              <v-icon size="14">mdi-cog</v-icon> Ouvrir les paramètres d'imprimante
+            </button>
+          </RouterLink>
+        </div>
+
+        <small v-if="message" style="display: block; margin-top: 0.75rem; color: #444">
+          {{ message }}
+        </small>
+      </section>
     </div>
   </div>
 
@@ -187,101 +284,6 @@
     @add="onVoiceCartAdd"
   />
 
-  <!-- ── Commande validée ────────────────────────────────────────────────── -->
-  <section v-if="lastSaleId" class="panel" style="margin-top: 1rem; border-left: 4px solid #2f9e44">
-    <h3 style="display: flex; align-items: center; gap: 0.5rem; margin-top: 0; color: #2f9e44">
-      <v-icon color="success" size="22">mdi-check-circle</v-icon>
-      Commande validée
-    </h3>
-    <p style="margin: 0 0 1rem; color: #444">
-      Numéro de ticket : <strong>#{{ lastSaleId }}</strong>
-      <span v-if="savedPrintMode === 'per-product'" style="margin-left:0.5rem;font-size:0.85rem;color:#666">
-        ({{ savedCartSnapshot.length }} tickets séparés)
-      </span>
-    </p>
-
-    <!-- Aperçu visuel du/des ticket(s) -->
-    <div v-if="previewSections.length" class="ticket-previews">
-      <p class="preview-label">
-        <v-icon size="15">mdi-eye-outline</v-icon>
-        Aperçu : exactement ce qui sera imprimé
-      </p>
-      <div class="previews-grid">
-        <div v-for="(html, i) in previewSections" :key="i" class="preview-item">
-          <span v-if="previewSections.length > 1" class="preview-num">
-            Ticket {{ i + 1 }} / {{ previewSections.length }}
-          </span>
-          <TicketPreview :html="html" />
-        </div>
-      </div>
-    </div>
-
-    <!-- Statut d'impression -->
-    <div v-if="printStatus" class="print-status" :class="`ps-${printStatus.status}`">
-      <v-icon size="18">{{ printStatusIcon }}</v-icon>
-      <div>
-        <strong>{{ printStatusLabel }}</strong>
-        <div style="font-size:0.85rem">{{ printStatus.message }}</div>
-        <div v-if="printStatus.queued_jobs > 0" style="font-size:0.82rem;margin-top:2px">
-          {{ printStatus.queued_jobs }} ticket(s) en file d'attente sur l'imprimante.
-        </div>
-      </div>
-    </div>
-
-    <div style="display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap">
-      <button
-        class="btn-success"
-        style="display: flex; align-items: center; gap: 0.4rem"
-        :disabled="printing"
-        @click="printTicket"
-      >
-        <v-icon size="16">{{ printing ? 'mdi-loading mdi-spin' : 'mdi-printer' }}</v-icon>
-        {{ printing ? 'Impression…' : (isPrinted ? 'Réimprimer' : 'Imprimer') }}
-      </button>
-      <button
-        class="secondary"
-        style="display: flex; align-items: center; gap: 0.4rem"
-        @click="showPrintHelp = !showPrintHelp"
-      >
-        <v-icon size="16">mdi-help-circle-outline</v-icon>
-        Ticket non imprimé ?
-      </button>
-      <button
-        class="secondary"
-        style="display: flex; align-items: center; gap: 0.4rem"
-        @click="nextOrder"
-      >
-        <v-icon size="16">mdi-cart-plus</v-icon>
-        Nouvelle commande
-      </button>
-    </div>
-
-    <!-- Aide / diagnostic d'impression -->
-    <div v-if="showPrintHelp" class="print-help">
-      <p style="font-weight:700;margin:0 0 0.4rem;display:flex;align-items:center;gap:0.4rem">
-        <v-icon size="16">{{ printStatusIcon }}</v-icon> État de l'impression : {{ printStatusLabel || 'aucune impression lancée' }}
-      </p>
-      <p v-if="printStatus" style="margin:0 0 0.4rem">{{ printStatus.message }}</p>
-      <ul style="margin:0 0 0.5rem;padding-left:1.2rem;font-size:0.9rem;color:#444">
-        <li v-if="printStatus && printStatus.queued_jobs > 0">
-          <strong>{{ printStatus.queued_jobs }} ticket(s) en file d'attente</strong> : l'imprimante est occupée, hors ligne, ou en panne de papier. Vérifiez-la.
-        </li>
-        <li v-if="!printStatus || printStatus.status === 'error'">
-          Vérifiez que l'imprimante est <strong>allumée</strong> et bien <strong>sélectionnée</strong> dans Paramètres → Configuration.
-        </li>
-        <li>Vous pouvez cliquer sur <strong>« Réimprimer »</strong> pour renvoyer le ticket.</li>
-      </ul>
-      <RouterLink to="/settings">
-        <button class="secondary" style="display:flex;align-items:center;gap:0.35rem;font-size:0.85rem">
-          <v-icon size="14">mdi-cog</v-icon> Ouvrir les paramètres d'imprimante
-        </button>
-      </RouterLink>
-    </div>
-
-    <small v-if="message" style="display: block; margin-top: 0.75rem; color: #444">
-      {{ message }}
-    </small>
-  </section>
 
   <small v-if="errorMessage" class="error" style="display: block; margin-top: 0.5rem">
     {{ errorMessage }}
@@ -347,6 +349,7 @@
       </v-card-actions>
     </v-card>
   </v-dialog>
+  </div>
 </template>
 
 <script setup>
@@ -788,21 +791,71 @@ onMounted(async () => {
 let pollTimer = null;
 onUnmounted(() => {
   if (pollTimer) clearInterval(pollTimer);
+  window.removeEventListener("resize", fitPage);
+  document.documentElement.classList.remove("checkout-fixed");
+});
+
+// ── Page à hauteur fixe : seules les sections Produits et Panier défilent ──
+// Sur grand écran, la page occupe exactement la fenêtre (sous la barre du haut) ;
+// sur téléphone (≤ 768 px), elle défile normalement.
+const pageEl = ref(null);
+const pageHeight = ref(0);
+function fitPage() {
+  const el = pageEl.value;
+  if (!el || window.innerWidth <= 768) {
+    pageHeight.value = 0;
+    document.documentElement.classList.remove("checkout-fixed");
+    return;
+  }
+  document.documentElement.classList.add("checkout-fixed");
+  window.scrollTo(0, 0);
+  const top = el.getBoundingClientRect().top;
+  pageHeight.value = Math.max(360, Math.floor(window.innerHeight - top - 16));
+}
+onMounted(() => {
+  fitPage();
+  requestAnimationFrame(fitPage); // la barre du haut peut finir de s'afficher après
+  window.addEventListener("resize", fitPage);
 });
 </script>
 
 <style scoped>
-/* ── Colonne panier : suit le défilement sur grand écran ────────────────── */
-/* La grille passe en 1 colonne à ≤768px : le sticky n'est actif qu'au-dessus,
-   sinon sur mobile le panier resterait collé de façon gênante. */
-@media (min-width: 769px) {
-  .cart-col {
-    position: sticky;
-    top: 5rem; /* hauteur de la barre supérieure fixe (~75px) + petit espace */
-    align-self: start; /* la colonne prend la hauteur de son contenu, pas celle de la ligne */
-    max-height: calc(100vh - 6rem);
-    overflow-y: auto;
-  }
+/* ── Page fixe (grand écran) : seules les sections défilent ─────────────── */
+.checkout-page.is-fixed {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.checkout-page.is-fixed > .grid-2 {
+  flex: 1;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+.checkout-page.is-fixed .products-panel {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.checkout-page.is-fixed .product-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 0.35rem;
+  margin-right: -0.35rem;
+}
+.checkout-page.is-fixed .cart-col {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* Panier long : la liste défile, le total et « Valider » restent en bas. */
+.checkout-page.is-fixed .cart-col :deep(.cart-footer) {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  padding-bottom: 0.2rem;
+  box-shadow: 0 -10px 12px -12px rgba(0, 0, 0, 0.35);
 }
 
 /* ── Badge événement ────────────────────────────────────────────────────── */
@@ -1075,6 +1128,40 @@ onUnmounted(() => {
   .mini-btn {
     width: 38px;
     height: 22px;
+  }
+}
+
+/* ── Téléphone : nom et prix en haut, boutons sur toute la largeur dessous ── */
+@media (max-width: 640px) {
+  .product-row {
+    flex-wrap: wrap;
+    row-gap: 0.55rem;
+  }
+  .product-thumb,
+  .product-thumb-placeholder {
+    width: 44px;
+    height: 44px;
+  }
+  .product-meta {
+    flex-wrap: wrap;
+    row-gap: 0.2rem;
+  }
+  .product-row-actions {
+    width: 100%;
+    flex-shrink: 1;
+  }
+  .product-row-actions .add-btn {
+    flex: 1;
+    justify-content: center;
+    min-height: 42px;
+    padding: 0.45rem 0.6rem;
+  }
+  .mini-actions {
+    flex-direction: row;
+  }
+  .mini-btn {
+    width: 40px;
+    height: 42px;
   }
 }
 </style>

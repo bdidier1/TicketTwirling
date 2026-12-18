@@ -270,7 +270,15 @@ onMounted(async () => {
 
 /* Période */
 .period { display: flex; flex-direction: column; gap: 0.9rem; }
-.period-title { display: flex; align-items: center; gap: 0.75rem; }
+.period-title { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
+.period-title > div { min-width: 0; flex: 1 1 12rem; }
+/* Téléphone : titre sur toute la largeur, « En direct » et « Exporter » dessous. */
+@media (max-width: 640px) {
+  .period-title { gap: 0.5rem 0.6rem; }
+  .period-title h2 { font-size: 1.2rem; }
+  .period-title > div { flex-basis: calc(100% - 3rem); }
+  .live { margin-left: 0; }
+}
 .period-title h2 { margin: 0; font-size: 1.45rem; }
 .period-title p { margin: 0.1rem 0 0; color: #666; font-size: 0.9rem; }
 .live {
@@ -419,7 +427,7 @@ onMounted(async () => {
 .offered { color: #1c7ed6; }
 
 @media (max-width: 1100px) {
-  .dash-grid { grid-template-columns: 1fr; }
+  .dash-grid { grid-template-columns: minmax(0, 1fr); }
   .dash-side { position: static; max-height: none; }
   .plist { max-height: 460px; }
 }

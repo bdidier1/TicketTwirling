@@ -699,6 +699,14 @@ impl Caisse {
                 include_str!("caisse.html"),
             )
                 .into_response(),
+            ("GET", "/__caisse/caisse.js") => (
+                [
+                    (header::CONTENT_TYPE, "text/javascript; charset=utf-8"),
+                    (header::CACHE_CONTROL, "no-store"),
+                ],
+                include_str!("caisse.js"),
+            )
+                .into_response(),
             ("GET", "/__caisse/etat") => json_resp(StatusCode::OK, &self.state(port).await),
             ("POST", "/__caisse/chercher") => {
                 let me = self.instance.clone();

@@ -227,6 +227,9 @@
                 {{ ev.id === eventStore.currentEventId ? 'Sélectionné' : 'Sélectionner' }}
               </button>
               <button class="btn-warning" @click="openEditEvent(ev)"><v-icon size="14">mdi-pencil</v-icon> Modifier</button>
+              <button class="secondary" title="Copier des produits d'un autre événement" @click="openCopyProducts(ev)">
+                <v-icon size="14">mdi-content-copy</v-icon> Copier des produits
+              </button>
               <button class="btn-danger" @click="promptDeleteEvent(ev)"><v-icon size="14">mdi-trash-can</v-icon></button>
             </div>
           </div>
@@ -508,6 +511,141 @@
         </v-card-actions>
       </v-card>
     </v-dialog>
+    <!-- Copier des produits d'un autre événement -->
+    <v-dialog v-model="copyDialog" max-width="720" scrollable :persistent="copying">
+      <v-card class="cpd">
+        <div class="cpd-head">
+          <div class="cpd-head-icon"><v-icon size="22">mdi-content-copy</v-icon></div>
+          <div style="min-width:0">
+            <div class="cpd-title">Copier des produits</div>
+            <div class="cpd-sub">vers « {{ copyTarget?.name }} »</div>
+          </div>
+          <button class="cpd-close" title="Fermer" :disabled="copying" @click="copyDialog = false">
+            <v-icon size="20">mdi-close</v-icon>
+          </button>
+        </div>
+
+        <v-card-text class="cpd-body">
+          <!-- Résultat -->
+          <div v-if="copyResult" class="cpd-done">
+            <v-icon size="44" color="success">mdi-check-circle</v-icon>
+            <div class="cpd-done-title">{{ copyResult.copied }} produit(s) copié(s)</div>
+            <div v-if="copyResult.removed" class="cpd-done-line">
+              {{ copyResult.removed }} ancien(s) produit(s) retiré(s) de la caisse (leurs ventes restent dans l'historique).
+            </div>
+            <div v-if="copyResult.skipped.length" class="cpd-done-line cpd-warn">
+              Déjà présent(s), non copié(s) : {{ copyResult.skipped.join(", ") }}
+            </div>
+          </div>
+
+          <template v-else>
+            <!-- 1. Événement source -->
+            <div class="cpd-step"><span class="cpd-num">1</span> Copier depuis</div>
+            <p v-if="copySources.length === 0" class="cpd-empty">
+              Aucun autre événement n'a de produits à copier.
+            </p>
+            <div v-else class="cpd-flow">
+            <div class="cpd-sources">
+              <button
+                v-for="ev in copySources"
+                :key="ev.id"
+                type="button"
+                class="cpd-source"
+                :class="{ active: copySourceId === ev.id }"
+                @click="selectCopySource(ev.id)"
+              >
+                <img v-if="ev.logo_url" :src="resolveImageUrl(ev.logo_url)" alt="" />
+                <span v-else class="cpd-source-ph"><v-icon size="16">mdi-calendar</v-icon></span>
+                <span class="cpd-source-text">
+                  <strong>{{ ev.name }}</strong>
+                  <small>{{ ev.products_count }} produit(s)</small>
+                </span>
+              </button>
+            </div>
+            <!-- Flèche vers l'événement qui reçoit les produits -->
+            <div class="cpd-arrow" aria-hidden="true"><v-icon size="26">mdi-arrow-right-bold</v-icon></div>
+            <div class="cpd-target" :title="copyTarget?.name">
+              <img v-if="copyTarget?.logo_url" :src="resolveImageUrl(copyTarget.logo_url)" alt="" />
+              <span v-else class="cpd-source-ph"><v-icon size="16">mdi-calendar-star</v-icon></span>
+              <span class="cpd-source-text">
+                <small class="cpd-target-label">Copié vers</small>
+                <strong>{{ copyTarget?.name }}</strong>
+                <small>{{ copyTarget?.products_count || 0 }} produit(s) actuellement</small>
+              </span>
+            </div>
+            </div>
+
+            <!-- 2. Produits -->
+            <template v-if="copySourceId">
+              <div class="cpd-step">
+                <span class="cpd-num">2</span> Produits à copier
+                <button type="button" class="cpd-link" @click="toggleAllCopy">
+                  {{ copySelected.length === copyProducts.length ? "Tout décocher" : "Tout cocher" }}
+                </button>
+              </div>
+              <p v-if="copyLoading" class="cpd-empty">Chargement…</p>
+              <div v-else class="cpd-products">
+                <label v-for="p in copyProducts" :key="p.id" class="cpd-product" :class="{ off: !copySelected.includes(p.id) }">
+                  <input v-model="copySelected" type="checkbox" :value="p.id" />
+                  <img v-if="p.image_url" :src="resolveImageUrl(p.image_url)" alt="" />
+                  <span v-else class="cpd-product-ph"><v-icon size="16">mdi-image-off</v-icon></span>
+                  <span class="cpd-product-name">{{ p.name }}</span>
+                  <span v-if="copyNames.has(p.name.toLowerCase()) && copyMode === 'add'" class="cpd-tag">déjà présent</span>
+                  <span class="cpd-product-price">{{ Number(p.price).toFixed(2).replace(".", ",") }} €</span>
+                </label>
+              </div>
+
+              <!-- 3. Mode (seulement s'il y a déjà des produits) -->
+              <template v-if="copyTarget?.products_count > 0">
+              <div class="cpd-step"><span class="cpd-num">3</span> Et les produits déjà dans « {{ copyTarget?.name }} » ?</div>
+              <div class="cpd-modes">
+                <button type="button" class="cpd-mode" :class="{ active: copyMode === 'add' }" @click="copyMode = 'add'">
+                  <v-icon size="22">mdi-plus-box-multiple</v-icon>
+                  <span>
+                    <strong>Ajouter</strong>
+                    <small>Les {{ copyTarget?.products_count || 0 }} produit(s) actuels sont gardés. Un produit portant déjà le même nom n'est pas copié.</small>
+                  </span>
+                </button>
+                <button type="button" class="cpd-mode danger" :class="{ active: copyMode === 'replace' }" @click="copyMode = 'replace'">
+                  <v-icon size="22">mdi-swap-horizontal-bold</v-icon>
+                  <span>
+                    <strong>Écraser</strong>
+                    <small>Les {{ copyTarget?.products_count || 0 }} produit(s) actuels sont retirés de la caisse et remplacés. Leurs ventes restent dans l'historique.</small>
+                  </span>
+                </button>
+              </div>
+              </template>
+              <p v-if="copyIgnored" class="cpd-hint">
+                {{ copyIgnored }} produit(s) coché(s) existe(nt) déjà dans « {{ copyTarget?.name }} » : ils ne seront pas copiés
+                {{ copyCount === 0 ? "— choisissez « Écraser » pour les remplacer." : "." }}
+              </p>
+              <label class="cpd-stock">
+                <input v-model="copyStock" type="checkbox" />
+                Reprendre les quantités en stock (sinon le stock part de 0)
+              </label>
+            </template>
+            <p v-if="copyError" class="cpd-error">{{ copyError }}</p>
+          </template>
+        </v-card-text>
+
+        <div class="cpd-foot">
+          <template v-if="copyResult">
+            <button class="btn-success" @click="copyDialog = false">Terminé</button>
+          </template>
+          <template v-else>
+            <button class="secondary" :disabled="copying" @click="copyDialog = false">Annuler</button>
+            <button
+              :class="copyMode === 'replace' ? 'btn-danger' : 'btn-success'"
+              :disabled="!copySourceId || copyCount === 0 || copying"
+              @click="submitCopy"
+            >
+              <v-icon size="16">{{ copyMode === 'replace' ? 'mdi-swap-horizontal-bold' : 'mdi-content-copy' }}</v-icon>
+              {{ copying ? "Copie…" : (copyMode === 'replace' ? "Écraser avec " : "Copier ") + copyCount + " produit(s)" }}
+            </button>
+          </template>
+        </div>
+      </v-card>
+    </v-dialog>
   </div>
 </template>
 
@@ -519,6 +657,8 @@ import { useEventStore } from "../stores/eventStore";
 import { usePrinterStore } from "../stores/printerStore";
 import { useAuthStore } from "../stores/authStore";
 import { imagesApi } from "../api/images";
+import { eventsApi } from "../api/events";
+import { productsApi } from "../api/products";
 import { printerApi } from "../api/printer";
 import { systemApi } from "../api/system";
 import { authApi } from "../api/auth";
@@ -936,6 +1076,93 @@ async function confirmDeleteEvent() {
   }
 }
 
+// --- Copier des produits d'un autre événement ---
+const copyDialog = ref(false);
+const copyTarget = ref(null);
+const copySourceId = ref(null);
+const copyProducts = ref([]);
+const copySelected = ref([]);
+const copyTargetNames = ref([]);
+const copyMode = ref("add");
+const copyStock = ref(true);
+const copyLoading = ref(false);
+const copying = ref(false);
+const copyError = ref("");
+const copyResult = ref(null);
+
+const copySources = computed(() =>
+  eventStore.events.filter((e) => e.id !== copyTarget.value?.id && e.products_count > 0)
+);
+const copyNames = computed(() => new Set(copyTargetNames.value.map((n) => n.toLowerCase())));
+// Produits cochés qui seront vraiment copiés (en mode « Ajouter », un nom déjà présent est ignoré).
+const copyIgnored = computed(() =>
+  copyMode.value === "add"
+    ? copyProducts.value.filter((p) => copySelected.value.includes(p.id) && copyNames.value.has(p.name.toLowerCase())).length
+    : 0
+);
+const copyCount = computed(() => copySelected.value.length - copyIgnored.value);
+
+async function openCopyProducts(ev) {
+  copyTarget.value = ev;
+  copySourceId.value = null;
+  copyProducts.value = [];
+  copySelected.value = [];
+  copyMode.value = "add";
+  copyStock.value = true;
+  copyError.value = "";
+  copyResult.value = null;
+  copyDialog.value = true;
+  try {
+    const { data } = await productsApi.list(ev.id);
+    copyTargetNames.value = data.map((p) => p.name);
+  } catch {
+    copyTargetNames.value = [];
+  }
+  if (copySources.value.length === 1) selectCopySource(copySources.value[0].id);
+}
+
+async function selectCopySource(id) {
+  copySourceId.value = id;
+  copyError.value = "";
+  copyLoading.value = true;
+  try {
+    const { data } = await productsApi.list(id);
+    copyProducts.value = [...data].sort((a, b) => a.name.localeCompare(b.name, "fr"));
+    copySelected.value = copyProducts.value.map((p) => p.id);
+  } catch (e) {
+    copyProducts.value = [];
+    copySelected.value = [];
+    copyError.value = e?.response?.data?.detail || "Impossible de charger les produits.";
+  } finally {
+    copyLoading.value = false;
+  }
+}
+
+function toggleAllCopy() {
+  copySelected.value =
+    copySelected.value.length === copyProducts.value.length ? [] : copyProducts.value.map((p) => p.id);
+}
+
+async function submitCopy() {
+  copying.value = true;
+  copyError.value = "";
+  try {
+    const { data } = await eventsApi.copyProducts(copyTarget.value.id, {
+      source_event_id: copySourceId.value,
+      mode: copyMode.value,
+      product_ids: copySelected.value,
+      copy_stock: copyStock.value,
+    });
+    copyResult.value = data;
+    await eventStore.load();
+  } catch (e) {
+    const detail = e?.response?.data?.detail;
+    copyError.value = typeof detail === "string" ? detail : "La copie a échoué.";
+  } finally {
+    copying.value = false;
+  }
+}
+
 // Aperçu live du ticket avec les réglages en cours.
 const eventPreviewHtml = computed(() =>
   buildSampleTicket(
@@ -1062,6 +1289,30 @@ onMounted(async () => {
 .tab-btn.active {
   color: #000;
   border-bottom-color: #000;
+}
+
+/* Téléphone : les 4 onglets visibles d'un coup, en grille 2 × 2. */
+@media (max-width: 640px) {
+  .settings-tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.4rem;
+    border-bottom: none;
+    overflow: visible;
+  }
+  .tab-btn {
+    justify-content: center;
+    border: 1.5px solid var(--border);
+    border-radius: 8px;
+    margin-bottom: 0;
+    padding: 0.55rem 0.4rem;
+    font-size: 0.9rem;
+    background: #fff;
+  }
+  .tab-btn.active {
+    border-color: #000;
+    background: #f1f3f5;
+  }
 }
 
 /* Boutons mode connexion : encadré vert quand sélectionné */
@@ -1424,5 +1675,197 @@ onMounted(async () => {
   .evd-grid { grid-template-columns: 1fr; }
   .evd-preview { border-left: none; border-top: 1px solid var(--border); }
   .evd-form { padding: 1rem; }
+}
+/* --- Copier des produits --- */
+.cpd { border-radius: 14px !important; overflow: hidden; }
+.cpd-head {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+  padding: 1.1rem 1.4rem;
+  border-bottom: 1px solid var(--border);
+  background: #fff;
+}
+.cpd-head-icon {
+  width: 40px; height: 40px;
+  border-radius: 10px;
+  background: #ebfbee;
+  color: #2f9e44;
+  display: flex; align-items: center; justify-content: center;
+  flex-shrink: 0;
+}
+.cpd-title { font-size: 1.15rem; font-weight: 800; }
+.cpd-sub { color: #666; font-size: 0.9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpd-close {
+  margin-left: auto;
+  background: transparent !important;
+  border: none !important;
+  color: #666 !important;
+  padding: 0.35rem !important;
+  border-radius: 8px;
+}
+.cpd-close:hover { background: #f1f3f5 !important; }
+.cpd-body { padding: 1.1rem 1.4rem !important; background: #f8f9fa; }
+.cpd-step {
+  display: flex;
+  align-items: center;
+  gap: 0.55rem;
+  font-weight: 700;
+  margin: 0.4rem 0 0.6rem;
+}
+.cpd-step:not(:first-child) { margin-top: 1.2rem; }
+.cpd-num {
+  width: 22px; height: 22px;
+  border-radius: 50%;
+  background: #2f9e44;
+  color: #fff;
+  font-size: 0.75rem;
+  display: flex; align-items: center; justify-content: center;
+}
+.cpd-link {
+  margin-left: auto;
+  background: transparent !important;
+  border: none !important;
+  color: #1c7ed6 !important;
+  font-weight: 600;
+  padding: 0 !important;
+  font-size: 0.85rem;
+}
+.cpd-empty { color: #888; margin: 0.3rem 0; }
+.cpd-num { user-select: none; }
+.cpd-flow { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 240px); gap: 0.7rem; align-items: center; }
+.cpd-arrow {
+  width: 40px; height: 40px;
+  border-radius: 50%;
+  background: #2f9e44;
+  color: #fff;
+  display: flex; align-items: center; justify-content: center;
+  box-shadow: 0 2px 6px rgba(47, 158, 68, 0.35);
+}
+.cpd-target {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  min-width: 0;
+  border: 1.5px dashed #2f9e44;
+  border-radius: 10px;
+  padding: 0.55rem 0.7rem;
+  background: #fff;
+}
+.cpd-target img {
+  width: 34px; height: 34px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: #f1f3f5;
+  flex-shrink: 0;
+}
+.cpd-target .cpd-source-ph { color: #2f9e44; background: #ebfbee; }
+.cpd-target-label { color: #2f9e44 !important; font-weight: 700; text-transform: uppercase; font-size: 0.68rem; letter-spacing: 0.04em; }
+.cpd-sources { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 0.5rem; }
+.cpd-source {
+  display: flex !important;
+  align-items: center;
+  gap: 0.6rem;
+  text-align: left;
+  background: #fff !important;
+  color: inherit !important;
+  border: 1.5px solid var(--border) !important;
+  border-radius: 10px;
+  padding: 0.55rem 0.7rem !important;
+  font-weight: 400 !important;
+}
+.cpd-source:hover { border-color: #8ce99a !important; }
+.cpd-source.active { border-color: #2f9e44 !important; box-shadow: 0 0 0 1px #2f9e44; background: #f4fcf5 !important; }
+.cpd-source img, .cpd-source-ph {
+  width: 34px; height: 34px;
+  border-radius: 8px;
+  object-fit: contain;
+  background: #f1f3f5;
+  display: flex; align-items: center; justify-content: center;
+  color: #adb5bd;
+  flex-shrink: 0;
+}
+.cpd-source-text { display: flex; flex-direction: column; min-width: 0; }
+/* Nom sur deux lignes au plus (pas coupé au milieu d'un mot court). */
+.cpd-source-text strong {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  line-height: 1.25;
+}
+.cpd-source-text small { color: #777; }
+.cpd-products {
+  background: #fff;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  max-height: 260px;
+  overflow-y: auto;
+}
+.cpd-product {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.45rem 0.75rem;
+  cursor: pointer;
+  margin: 0;
+}
+.cpd-product + .cpd-product { border-top: 1px solid #f1f3f5; }
+.cpd-product.off { opacity: 0.5; }
+.cpd-product input { width: 18px !important; height: 18px !important; min-height: 0 !important; margin: 0 !important; accent-color: #2f9e44; flex-shrink: 0; }
+.cpd-product img, .cpd-product-ph {
+  width: 30px; height: 30px;
+  border-radius: 6px;
+  object-fit: cover;
+  background: #f1f3f5;
+  display: flex; align-items: center; justify-content: center;
+  color: #ced4da;
+  flex-shrink: 0;
+}
+.cpd-product-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cpd-product-price { font-weight: 700; color: #2b8a3e; white-space: nowrap; }
+.cpd-tag { background: #fff4e6; color: #d9480f; font-size: 0.72rem; font-weight: 700; padding: 0.1rem 0.45rem; border-radius: 999px; white-space: nowrap; }
+.cpd-modes { display: grid; grid-template-columns: 1fr 1fr; gap: 0.6rem; }
+.cpd-mode {
+  display: flex !important;
+  align-items: flex-start;
+  gap: 0.6rem;
+  text-align: left;
+  background: #fff !important;
+  color: inherit !important;
+  border: 1.5px solid var(--border) !important;
+  border-radius: 10px;
+  padding: 0.75rem 0.85rem !important;
+  font-weight: 400 !important;
+}
+.cpd-mode .v-icon { color: #2f9e44; margin-top: 0.1rem; }
+.cpd-mode span { display: flex; flex-direction: column; gap: 0.2rem; }
+.cpd-mode small { color: #666; line-height: 1.35; }
+.cpd-mode.active { border-color: #2f9e44 !important; box-shadow: 0 0 0 1px #2f9e44; background: #f4fcf5 !important; }
+.cpd-mode.danger .v-icon { color: #e03131; }
+.cpd-mode.danger.active { border-color: #e03131 !important; box-shadow: 0 0 0 1px #e03131; background: #fff5f5 !important; }
+.cpd-stock { display: flex; align-items: center; gap: 0.5rem; margin: 0.9rem 0 0; cursor: pointer; color: #444; }
+.cpd-stock input { width: 18px !important; height: 18px !important; min-height: 0 !important; margin: 0 !important; accent-color: #2f9e44; }
+.cpd-hint { color: #d9480f; font-size: 0.88rem; margin: 0.7rem 0 0; }
+.cpd-error { color: #b00020; font-weight: 600; margin: 0.8rem 0 0; }
+.cpd-done { text-align: center; padding: 1.2rem 0.5rem; }
+.cpd-done-title { font-size: 1.2rem; font-weight: 800; margin: 0.4rem 0; }
+.cpd-done-line { color: #555; margin-top: 0.35rem; }
+.cpd-warn { color: #d9480f; }
+.cpd-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding: 0.9rem 1.4rem;
+  border-top: 1px solid var(--border);
+  background: #fff;
+}
+.cpd-foot button { display: flex; align-items: center; gap: 0.4rem; }
+@media (max-width: 600px) {
+  .cpd-modes { grid-template-columns: 1fr; }
+  .cpd-flow { grid-template-columns: 1fr; justify-items: center; }
+  .cpd-flow > .cpd-sources, .cpd-target { width: 100%; }
+  .cpd-arrow { transform: rotate(90deg); }
 }
 </style>

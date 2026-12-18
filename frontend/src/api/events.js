@@ -13,4 +13,8 @@ export const eventsApi = {
   remove(id) {
     return http.delete(`/events/${id}`);
   },
+  // Copie les produits d'un autre événement (mode « add » ou « replace »).
+  copyProducts(id, payload) {
+    return http.post(`/events/${id}/copy-products`, payload);
+  },
 };
