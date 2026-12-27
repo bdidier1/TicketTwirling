@@ -17,6 +17,7 @@ mod config;
 mod db;
 mod escpos;
 mod gui;
+mod imprimantes;
 mod install;
 mod migrate;
 mod qr;
@@ -521,6 +522,19 @@ fn main() {
         return;
     }
 
+    // Imprimantes à tickets : préparation (administrateur) et programme permanent.
+    match args.get(1).map(String::as_str) {
+        Some("--installer-imprimantes") => std::process::exit(imprimantes::run_setup(false)),
+        Some("--retirer-imprimantes") => std::process::exit(imprimantes::run_setup(true)),
+        Some("--service-imprimantes") => return imprimantes::service(),
+        Some("--etat-imprimantes") => {
+            winui::attach_console();
+            println!("{}", imprimantes::report());
+            return;
+        }
+        _ => {}
+    }
+
     // Installateur (« Installer-TicketTwirling.exe » ou --installer).
     if setup::is_installer(&args) {
         WINDOWED.store(true, Ordering::Relaxed);
@@ -587,6 +601,18 @@ fn main() {
         // Déjà ouverte : on ramène simplement sa fenêtre au premier plan.
         if winui::already_running() {
             return;
+        }
+        // Mise à jour depuis une version qui ne configurait pas les imprimantes.
+        if just_updated
+            && !imprimantes::is_ready()
+            && winui::ask_yes(
+                "Configurer automatiquement les imprimantes à tickets EPSON (USB et Ethernet) ?\n\n\
+                 Windows va demander l'accord de l'administrateur : cliquez sur « Oui ».",
+            )
+        {
+            if let Err(e) = imprimantes::setup() {
+                winui::error_box(&format!("Les imprimantes n'ont pas été configurées : {e}.\n\nRelancez l'installateur pour réessayer."));
+            }
         }
     } else {
         winui::attach_console();

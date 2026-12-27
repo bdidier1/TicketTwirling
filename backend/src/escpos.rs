@@ -1,7 +1,8 @@
 //! Tickets pour imprimante thermique 80 mm (EPSON TM-T20III).
 //!
 //! Chaque ticket est dessiné comme une image (police Arial + logo, comme à
-//! l'aperçu), puis envoyé en raster ESC/POS (GS v 0), suivi d'une coupe.
+//! l'aperçu), puis envoyé en raster ESC/POS (GS v 0) sans ses zones blanches,
+//! suivi d'une coupe.
 //! Les polices sont chargées à la demande puis libérées : rien ne reste en
 //! mémoire entre deux impressions.
 
@@ -10,8 +11,11 @@ use ab_glyph::{point, Font, FontVec, PxScale, ScaleFont};
 use crate::util::DateTime;
 
 const WIDTH: usize = 576; // largeur imprimable de la TM-T20III en 80 mm
+const ROW_BYTES: usize = WIDTH / 8;
+const BAND_ROWS: usize = 24; // hauteur d'une bande envoyée à l'imprimante (255 au plus)
 const MARGIN: usize = 8;
 const INIT: &[u8] = b"\x1b@";
+const UNITS: &[u8] = b"\x1dP\xcb\xcb"; // unités de déplacement : 1/203 pouce = 1 point
 const CUT: &[u8] = b"\x1dV\x42\x00"; // coupe partielle avec avance papier
 
 pub struct TicketItem {
@@ -219,28 +223,18 @@ impl<'f> Canvas<'f> {
         self.y += px;
     }
 
-    /// Image noir et blanc (seuil 128) en raster ESC/POS + coupe.
+    /// Image noir et blanc (seuil 128) en ESC/POS + coupe.
     fn to_escpos(&mut self) -> Vec<u8> {
         let h = self.y + MARGIN;
         self.ensure_rows(h);
-        let bytes_per_row = WIDTH.div_ceil(8);
-        let mut out = Vec::with_capacity(16 + bytes_per_row * h);
-        out.extend_from_slice(INIT);
-        out.extend_from_slice(b"\x1dv0");
-        out.extend_from_slice(&[0, (bytes_per_row & 0xff) as u8, (bytes_per_row >> 8) as u8, (h & 0xff) as u8, (h >> 8) as u8]);
-        for yy in 0..h {
-            let row = &self.px[yy * WIDTH..(yy + 1) * WIDTH];
-            for bx in 0..bytes_per_row {
-                let mut byte = 0u8;
-                for bit in 0..8 {
-                    let xx = bx * 8 + bit;
-                    if xx < WIDTH && row[xx] < 128 {
-                        byte |= 0x80 >> bit;
-                    }
-                }
-                out.push(byte);
-            }
+        let mut raster = vec![0u8; ROW_BYTES * h];
+        for (i, _) in self.px[..WIDTH * h].iter().enumerate().filter(|(_, p)| **p < 128) {
+            let (x, y) = (i % WIDTH, i / WIDTH);
+            raster[y * ROW_BYTES + x / 8] |= 0x80 >> (x % 8);
         }
+        let mut out = Vec::new();
+        out.extend_from_slice(INIT);
+        encode_raster(&raster, &mut out);
         out.extend_from_slice(CUT);
         out
     }
@@ -250,6 +244,29 @@ impl<'f> Canvas<'f> {
     fn snapshot(&self) -> (usize, Vec<u8>) {
         let h = (self.y + MARGIN).min(self.height());
         (h, self.px[..h * WIDTH].iter().map(|p| if *p < 128 { 0 } else { 255 }).collect())
+    }
+}
+
+/// Envoie l'image par bandes, sans les blancs : chaque bande est réduite à sa
+/// partie imprimée (marge de gauche GS L) et les bandes vides deviennent une
+/// simple avance du papier (ESC J). Certaines imprimantes (TM-T20II Ethernet)
+/// reçoivent les données lentement : le même ticket sort 3 à 4 fois plus vite.
+fn encode_raster(raster: &[u8], out: &mut Vec<u8>) {
+    out.extend_from_slice(UNITS);
+    for band in raster.chunks(ROW_BYTES * BAND_ROWS) {
+        let rows = (band.len() / ROW_BYTES) as u8;
+        let inked = |col: &usize| band.iter().skip(*col).step_by(ROW_BYTES).any(|b| *b != 0);
+        let Some(first) = (0..ROW_BYTES).find(inked) else {
+            out.extend_from_slice(&[0x1b, b'J', rows]);
+            continue;
+        };
+        let last = (0..ROW_BYTES).rev().find(inked).unwrap_or(first);
+        let left = (first * 8) as u16;
+        out.extend_from_slice(&[0x1d, b'L', left as u8, (left >> 8) as u8]);
+        out.extend_from_slice(&[0x1d, b'v', b'0', 0, (last - first + 1) as u8, 0, rows, 0]);
+        for row in band.chunks(ROW_BYTES) {
+            out.extend_from_slice(&row[first..=last]);
+        }
     }
 }
 
@@ -421,4 +438,67 @@ pub fn render_sample_png(path: &str, logo: Option<&[u8]>, partners: Vec<Vec<u8>>
     footer(&mut c, 42, "12/12/2026 17:16", 3, &x);
     let (h, px) = c.snapshot();
     image::save_buffer(path, &px, WIDTH as u32, h as u32, image::ExtendedColorType::L8).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Relit les commandes comme l'imprimante et reconstitue l'image du papier.
+    fn decode(data: &[u8]) -> Vec<u8> {
+        let (mut paper, mut left, mut i) = (Vec::new(), 0usize, 0usize);
+        while i < data.len() {
+            match (data[i], data[i + 1]) {
+                (0x1b, b'@') => { left = 0; i += 2 }
+                (0x1d, b'P') => { assert_eq!(&data[i + 2..i + 4], &[203, 203]); i += 4 }
+                (0x1d, b'L') => { left = data[i + 2] as usize + 256 * data[i + 3] as usize; i += 4 }
+                (0x1b, b'J') => { paper.resize(paper.len() + data[i + 2] as usize * ROW_BYTES, 0); i += 3 }
+                (0x1d, b'V') => i += 4,
+                (0x1d, b'v') => {
+                    let w = data[i + 4] as usize + 256 * data[i + 5] as usize;
+                    let h = data[i + 6] as usize + 256 * data[i + 7] as usize;
+                    i += 8;
+                    assert!(left % 8 == 0 && left / 8 + w <= ROW_BYTES, "bande hors du papier");
+                    for _ in 0..h {
+                        let start = paper.len() + left / 8;
+                        paper.resize(paper.len() + ROW_BYTES, 0);
+                        paper[start..start + w].copy_from_slice(&data[i..i + w]);
+                        i += w;
+                    }
+                }
+                other => panic!("commande inconnue : {other:?}"),
+            }
+        }
+        paper
+    }
+
+    #[test]
+    fn sans_les_blancs_le_ticket_reste_identique() {
+        let fonts = Fonts::load().unwrap();
+        let mut c = test_canvas(&fonts, &["Twirling Club Belfortain".into(), "Gala".into()]);
+        c.space(300); // grand blanc
+        c.text("Fin", F_TOTAL, 5);
+        for x in [0, WIDTH as i64 - 1] {
+            c.ink(x, 3, 1.0); // bords du papier
+        }
+        let data = c.to_escpos();
+        let (h, px) = c.snapshot();
+        let paper = decode(&data);
+        assert_eq!(paper.len(), h * ROW_BYTES);
+        for (i, p) in px.iter().enumerate() {
+            let (x, y) = (i % WIDTH, i / WIDTH);
+            assert_eq!(paper[y * ROW_BYTES + x / 8] & (0x80 >> (x % 8)) != 0, *p == 0, "point ({x}, {y})");
+        }
+        assert!(data.len() * 2 < h * ROW_BYTES, "{} octets", data.len());
+    }
+
+    #[test]
+    fn image_vide_ou_pleine() {
+        for fill in [0u8, 0xff] {
+            let raster = vec![fill; ROW_BYTES * (BAND_ROWS * 2 + 5)];
+            let mut out = Vec::new();
+            encode_raster(&raster, &mut out);
+            assert_eq!(decode(&out), raster);
+        }
+    }
 }

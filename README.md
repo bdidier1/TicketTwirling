@@ -19,7 +19,9 @@ L'application tourne en local sur un PC, sans Internet, et s'utilise aussi depui
 
 ### Installer sur un PC (recommandé)
 
-Copiez **`Installer-TicketTwirling.exe`** sur le PC (clé USB ou téléchargement depuis les Releases GitHub), double-cliquez dessus, puis cliquez sur **« Installer »**. Pas besoin de droits administrateur.
+Copiez **`Installer-TicketTwirling.exe`** sur le PC (clé USB ou téléchargement depuis les Releases GitHub), double-cliquez dessus, puis cliquez sur **« Installer »**. Windows demande une seule autorisation d'administrateur, pour les imprimantes : cliquez sur « Oui » (si vous refusez, l'application s'installe quand même, sans configurer les imprimantes).
+
+**Imprimantes EPSON TM** : branchez-les en **USB** ou en **Ethernet directement sur le PC** (sans box ni Internet), elles s'ajoutent toutes seules en moins d'une minute.
 
 - Le programme va dans `%LOCALAPPDATA%\Programs\TicketTwirling`, avec un raccourci sur le Bureau et dans le menu Démarrer.
 - Les données (ventes, produits, comptes, images, réglages) sont rangées **à part**, dans `%LOCALAPPDATA%\TicketTwirling\Données` : une mise à jour ou une désinstallation n'y touche jamais.

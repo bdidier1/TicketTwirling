@@ -3,6 +3,7 @@
 
 pub struct PrinterInfo {
     pub name: String,
+    pub port: String,
     pub is_default: bool,
     pub offline: bool,
     pub status: &'static str,
@@ -78,6 +79,7 @@ mod imp {
                 .map(|i| {
                     let name = from_wide(i.pPrinterName);
                     PrinterInfo {
+                        port: from_wide(i.pPortName),
                         is_default: name == default,
                         offline: i.Attributes & PRINTER_ATTRIBUTE_WORK_OFFLINE != 0,
                         status: status_label(i.Status),

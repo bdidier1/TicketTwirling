@@ -56,6 +56,11 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
 
 ## 5. Choix de l'imprimante
 
+- **Configuration automatique** (imprimantes EPSON TM) : l'installateur ajoute un petit programme qui démarre avec Windows (`backend/src/imprimantes.rs`).
+  - En **USB** : l'imprimante est ajoutée à Windows ; changée de prise USB, elle garde son nom.
+  - En **Ethernet direct** (câble entre l'imprimante et le PC) : il lui donne toujours la même adresse (192.168.192.168 et suivantes), sans box ni Internet. Si le câble mène à une box, il ne fait rien.
+  - Dépannage : `TicketTwirling.exe --etat-imprimantes`.
+
 - **Quoi** : un menu déroulant montre les **vraies imprimantes branchées** au PC.
 - **Comment** : le serveur demande à Windows la liste des imprimantes installées. On choisit la sienne dans **Paramètres → Configuration**.
 - **Techno** : API d'impression Windows côté serveur, menu déroulant côté interface.

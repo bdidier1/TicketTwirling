@@ -19,7 +19,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Value};
 
-use crate::{install, licence, migrate, notify, update, winui};
+use crate::{imprimantes, install, licence, migrate, notify, update, winui};
 
 /// Fichier à côté du programme installé : chemin du dossier des données.
 pub const DATA_MARKER: &str = "dossier-donnees.txt";
@@ -240,6 +240,12 @@ fn install(p: &Paths, c: Choices) -> Result<Value, String> {
     }
     if !p.test {
         install::register_at(&p.exe, &p.data_dir);
+        // Imprimantes EPSON (USB et Ethernet) : Windows demande l'accord de l'administrateur.
+        if let Err(e) = imprimantes::setup() {
+            warnings.push(format!(
+                "Imprimantes non configurées ({e}). Relancez l'installateur et cliquez sur « Oui » quand Windows le demande."
+            ));
+        }
     }
     let mut extra = vec![("Dossier", p.program_dir.display().to_string())];
     if let Some(f) = imported.as_object() {

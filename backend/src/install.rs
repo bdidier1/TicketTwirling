@@ -216,6 +216,7 @@ mod imp {
         if delete_program {
             // Raccourcis retirés avec le programme (gardés si on garde le programme).
             crate::setup::remove_shortcuts();
+            crate::imprimantes::remove();
             if let Some(e) = &exe {
                 let installed = e.parent().is_some_and(|d| crate::setup::installed_data_dir(d).is_some());
                 delete_exe_later(e, installed);
