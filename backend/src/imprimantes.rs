@@ -5,7 +5,9 @@
 //! - **USB** : l'imprimante branchée est ajoutée à Windows ; si elle change de
 //!   prise USB, elle garde son nom et continue de marcher ;
 //! - **Ethernet** branchée en direct sur le PC (sans box ni Internet) : il lui
-//!   donne toujours la même adresse, puis l'ajoute à Windows.
+//!   donne une adresse, la cherche sur le câble et dirige Windows vers elle. Une
+//!   imprimante allumée avant le PC n'obtient pas de réponse et se choisit une
+//!   adresse de secours (169.254.x.x) : elle est utilisée telle quelle.
 //!
 //! Sur un réseau qui a déjà une box, il ne distribue aucune adresse.
 
@@ -15,9 +17,11 @@ use std::net::Ipv4Addr;
 /// À augmenter quand le programme des imprimantes change : il est alors
 /// réinstallé (accord administrateur) à la prochaine installation.
 #[cfg(windows)]
-const SERVICE_VERSION: &str = "1";
+const SERVICE_VERSION: &str = "9";
 /// Adresse de ce PC sur le câble direct, et première adresse d'imprimante.
 const PC_IP: Ipv4Addr = Ipv4Addr::new(192, 168, 192, 10);
+/// Deuxième adresse de ce PC, pour joindre une imprimante à son adresse de secours.
+const PC_IP_BACKUP: Ipv4Addr = Ipv4Addr::new(169, 254, 192, 10);
 const FIRST_PRINTER: u8 = 168;
 const LAST_PRINTER: u8 = 187;
 
@@ -48,7 +52,7 @@ struct Queue {
 }
 
 #[derive(Debug, PartialEq)]
-enum UsbAction {
+enum Action {
     Nothing,
     Create(String),
     Move(String),
@@ -60,23 +64,23 @@ fn is_usb_port(p: &str) -> bool {
 
 /// Que faire pour l'imprimante USB `model` vue sur `port` ? `present` : tous les
 /// ports USB où une imprimante est branchée en ce moment.
-fn usb_action(queues: &[Queue], model: &str, port: &str, present: &[String]) -> UsbAction {
+fn usb_action(queues: &[Queue], model: &str, port: &str, present: &[String]) -> Action {
     let same = |a: &str, b: &str| a.eq_ignore_ascii_case(b);
     if queues.iter().any(|q| same(&q.port, port)) {
-        return UsbAction::Nothing;
+        return Action::Nothing;
     }
     let base = format!("EPSON {model} Receipt");
     let ours = |q: &&Queue| same(&q.name, &base) || q.name.to_ascii_lowercase().starts_with(&format!("{} ", base.to_ascii_lowercase()));
     let mine: Vec<&Queue> = queues.iter().filter(ours).filter(|q| !q.name.ends_with("Ethernet")).collect();
     // Port propre au pilote Epson (TMUSB001…) : il gère lui-même le branchement.
     if mine.iter().any(|q| !is_usb_port(&q.port) && !q.port.starts_with("IP_")) {
-        return UsbAction::Nothing;
+        return Action::Nothing;
     }
     // Déjà connue sur une prise USB où plus rien n'est branché : elle a changé de prise.
     if let Some(q) = mine.iter().find(|q| is_usb_port(&q.port) && !present.iter().any(|p| same(p, &q.port))) {
-        return UsbAction::Move(q.name.clone());
+        return Action::Move(q.name.clone());
     }
-    UsbAction::Create(free_name(queues, &base))
+    Action::Create(free_name(queues, &base))
 }
 
 fn free_name(queues: &[Queue], base: &str) -> String {
@@ -160,14 +164,49 @@ fn is_direct_cable(ips: &[Ipv4Addr], has_gateway: bool) -> bool {
     !has_gateway && ips.iter().all(|ip| ip.is_link_local() || *ip == PC_IP)
 }
 
+/// Recherche d'une imprimante Epson sur le câble (port UDP 3289).
+const SEARCH: &[u8] = b"EPSONQ\x03\0\0\0\0\0\0\0";
+
+/// Modèle dans la réponse à la recherche (« EPSONq…TM-T20II »).
+fn parse_search(r: &[u8]) -> Option<String> {
+    if !r.starts_with(b"EPSONq") {
+        return None;
+    }
+    let i = r.windows(3).position(|w| w == b"TM-")?;
+    let name = r[i..].split(|b| *b == 0).next()?;
+    clean_model(&String::from_utf8_lossy(name))
+}
+
+/// Adresse possible d'une imprimante sur le câble direct.
+fn is_printer_ip(ip: Ipv4Addr) -> bool {
+    (ip.is_link_local() && ip != PC_IP_BACKUP) || (ip.octets()[..3] == PC_IP.octets()[..3] && ip != PC_IP)
+}
+
+/// Que faire pour l'imprimante Ethernet `model` trouvée à l'adresse `ip` ?
+fn net_action(queues: &[Queue], model: &str, ip: Ipv4Addr) -> Action {
+    let port = format!("IP_{ip}");
+    let cable = |q: &&Queue| q.port.strip_prefix("IP_").and_then(|a| a.parse().ok()).is_some_and(is_printer_ip);
+    let mine: Vec<&Queue> = queues.iter().filter(cable).collect();
+    let has_model = |q: &Queue| q.name.split_whitespace().any(|w| w.eq_ignore_ascii_case(model));
+    let no_model = |q: &Queue| !q.name.to_ascii_uppercase().contains("TM-");
+    if mine.iter().any(|q| q.port == port && (has_model(q) || no_model(q))) {
+        return Action::Nothing;
+    }
+    // Même modèle, sinon une imprimante renommée par l'utilisateur (« Caisse »).
+    match mine.iter().find(|q| has_model(q)).or_else(|| mine.iter().find(|q| no_model(q))) {
+        Some(q) => Action::Move(q.name.clone()),
+        None => Action::Create(free_name(queues, &format!("EPSON {model} Receipt Ethernet"))),
+    }
+}
+
 #[cfg(windows)]
 mod imp {
-    use std::io::{Read, Write};
-    use std::net::{SocketAddr, TcpStream, UdpSocket};
+    use std::io::Write;
+    use std::net::{SocketAddr, UdpSocket};
     use std::os::windows::process::CommandExt;
     use std::path::{Path, PathBuf};
     use std::process::Command;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
 
     use windows_sys::core::GUID;
     use windows_sys::Win32::Foundation::{CloseHandle, WAIT_OBJECT_0};
@@ -342,7 +381,7 @@ mod imp {
         (found, ports)
     }
 
-    /// Carte Ethernet reliée en direct à un appareil : (numéro, a déjà notre adresse).
+    /// Carte Ethernet reliée en direct à un appareil : (numéro, a déjà nos deux adresses).
     fn direct_cable() -> Option<(u32, bool)> {
         let mut size = 32 * 1024u32;
         let mut buf: Vec<u64> = Vec::new();
@@ -380,7 +419,7 @@ mod imp {
             }
             if is_direct_cable(&ips, !a.FirstGatewayAddress.is_null()) {
                 let index = unsafe { a.Anonymous1.Anonymous.IfIndex };
-                let ours = ips.contains(&PC_IP);
+                let ours = ips.contains(&PC_IP) && ips.contains(&PC_IP_BACKUP);
                 if ours {
                     return Some((index, true));
                 }
@@ -398,37 +437,65 @@ mod imp {
         String::from_utf16_lossy(std::slice::from_raw_parts(p, len))
     }
 
+    /// Petit journal du programme (dépannage), remis à zéro à chaque démarrage.
+    fn journal(line: &str) {
+        static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+        let t = START.get_or_init(std::time::Instant::now).elapsed().as_secs_f32();
+        let path = dir().join("journal.txt");
+        if std::fs::metadata(&path).is_ok_and(|m| m.len() > 200_000) {
+            let _ = std::fs::remove_file(&path);
+        }
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{t:.1} s : {line}");
+        }
+    }
+
     fn netsh(args: &[&str]) {
         let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
-        let _ = Command::new(format!(r"{root}\System32\netsh.exe"))
+        let code = Command::new(format!(r"{root}\System32\netsh.exe"))
             .args(["interface", "ipv4"])
             .args(args)
             .creation_flags(CREATE_NO_WINDOW)
             .stdout(std::process::Stdio::null())
-            .status();
+            .status()
+            .ok()
+            .and_then(|s| s.code());
+        journal(&format!("netsh {} : {code:?}", args.join(" ")));
     }
 
-    /// Ajoute notre adresse à la carte, en plus de l'automatique (rien de permanent :
-    /// oubliée au redémarrage, et la prise reste utilisable avec une box).
+    /// Ajoute nos adresses à la carte, en plus de l'automatique : la prise reste
+    /// utilisable avec une box. Gardées au redémarrage, pour être prêt tout de suite.
     fn add_address(index: u32) {
-        netsh(&["set", "interface", &format!("interface={index}"), "dhcpstaticipcoexistence=enabled", "store=active"]);
-        netsh(&["add", "address", &format!("name={index}"), &format!("address={PC_IP}"), "mask=255.255.255.0", "store=active"]);
+        netsh(&["set", "interface", &format!("interface={index}"), "dhcpstaticipcoexistence=enabled", "store=persistent"]);
+        // Câble direct : inutile de vérifier 3 secondes que personne n'a nos adresses.
+        netsh(&["set", "interface", &format!("interface={index}"), "dadtransmits=0", "store=persistent"]);
+        for (ip, mask) in [(PC_IP, "255.255.255.0"), (PC_IP_BACKUP, "255.255.0.0")] {
+            netsh(&["add", "address", &format!("name={index}"), &format!("address={ip}"), &format!("mask={mask}"), "store=persistent"]);
+        }
     }
 
-    /// Demande son modèle à l'imprimante (GS I 67) : « _TM-T20II ».
-    fn ask_model(ip: Ipv4Addr) -> Option<String> {
-        let wait = Duration::from_secs(2);
-        let mut s = TcpStream::connect_timeout(&SocketAddr::from((ip, 9100)), wait).ok()?;
-        s.set_read_timeout(Some(wait)).ok()?;
-        s.write_all(&[0x1d, b'I', 67]).ok()?;
-        let (mut data, mut buf) = (Vec::new(), [0u8; 64]);
-        while !data.contains(&0) && data.len() < 64 {
-            match s.read(&mut buf) {
-                Ok(n) if n > 0 => data.extend_from_slice(&buf[..n]),
-                _ => break,
+    /// Cherche l'imprimante depuis nos deux adresses : (modèle, adresse).
+    fn search() -> Option<(String, Ipv4Addr)> {
+        let sockets: Vec<UdpSocket> = [PC_IP, PC_IP_BACKUP]
+            .iter()
+            .filter_map(|ip| {
+                let s = UdpSocket::bind((*ip, 0)).ok()?;
+                s.set_broadcast(true).ok()?;
+                s.set_read_timeout(Some(Duration::from_millis(100))).ok()?;
+                s.send_to(SEARCH, (Ipv4Addr::BROADCAST, 3289)).ok()?;
+                Some(s)
+            })
+            .collect();
+        let mut buf = [0u8; 1500];
+        for _ in 0..4 {
+            for s in &sockets {
+                let Ok((n, SocketAddr::V4(from))) = s.recv_from(&mut buf) else { continue };
+                if let (Some(model), true) = (parse_search(&buf[..n]), is_printer_ip(*from.ip())) {
+                    return Some((model, *from.ip()));
+                }
             }
         }
-        clean_model(&String::from_utf8_lossy(&data))
+        None
     }
 
     // -- Programme permanent --------------------------------------------------
@@ -448,31 +515,38 @@ mod imp {
                 continue;
             }
             match usb_action(&queues(), &model, &port, &present) {
-                UsbAction::Nothing => {}
-                UsbAction::Create(name) => {
+                Action::Nothing => {}
+                Action::Create(name) => {
                     ps(&format!("Add-Printer -Name {} -DriverName 'Generic / Text Only' -PortName {}", quoted(&name), quoted(&port)));
                 }
-                UsbAction::Move(name) => {
+                Action::Move(name) => {
                     ps(&format!("Set-Printer -Name {} -PortName {}", quoted(&name), quoted(&port)));
                 }
             }
         }
     }
 
-    /// Ajoute à Windows une imprimante Ethernet qui répond. Vrai quand c'est fait.
-    fn add_network_printer(ip: Ipv4Addr) -> bool {
-        let q = queues();
+    /// Dirige Windows vers l'imprimante trouvée (ajoutée si besoin). Vrai quand c'est fait.
+    /// Les tickets en attente partent alors tout seuls.
+    fn use_printer(model: &str, ip: Ipv4Addr) -> bool {
         let port = format!("IP_{ip}");
-        if q.iter().any(|q| q.port.eq_ignore_ascii_case(&port)) {
-            return true;
-        }
-        let Some(model) = ask_model(ip) else { return false };
-        let name = free_name(&q, &format!("EPSON {model} Receipt Ethernet"));
-        ps(&format!(
-            "if(-not (Get-PrinterPort -Name '{port}' -ErrorAction SilentlyContinue)){{ Add-PrinterPort -Name '{port}' -PrinterHostAddress '{ip}' -PortNumber 9100 }}; \
-             Add-Printer -Name {} -DriverName 'Generic / Text Only' -PortName '{port}'",
-            quoted(&name)
-        ))
+        let action = match net_action(&queues(), model, ip) {
+            Action::Nothing => return true,
+            Action::Create(name) => format!("Add-Printer -Name {} -DriverName 'Generic / Text Only' -PortName '{port}'", quoted(&name)),
+            Action::Move(name) => format!("Set-Printer -Name {} -PortName '{port}'", quoted(&name)),
+        };
+        let ok = ps(&format!(
+            "if(-not (Get-PrinterPort -Name '{port}' -ErrorAction SilentlyContinue)){{ Add-PrinterPort -Name '{port}' -PrinterHostAddress '{ip}' -PortNumber 9100 }}; {action}"
+        ));
+        journal(&format!("{action} : {ok}"));
+        ok
+    }
+
+    /// L'adresse de secours change souvent : retire de Windows celles qui ne servent plus.
+    /// Windows ne libère un ancien port qu'au redémarrage : une fois par démarrage suffit.
+    fn clean_ports() {
+        ps("$u=@(Get-Printer).PortName; Get-PrinterPort -Name 'IP_169.254.*' -ErrorAction SilentlyContinue | \
+            Where-Object Name -notin $u | Remove-PrinterPort -ErrorAction SilentlyContinue");
     }
 
     fn save(path: &Path, leases: &Leases) {
@@ -483,33 +557,84 @@ mod imp {
     pub fn service() {
         let file = dir().join("adresses.txt");
         let mut leases = Leases::parse(&std::fs::read_to_string(&file).unwrap_or_default());
-        let mut to_add: Vec<Ipv4Addr> = leases.0.values().copied().collect();
         let mut seen = BTreeMap::new();
         let mut alone = 0u32;
+        let _ = std::fs::remove_file(dir().join("journal.txt"));
+        journal("programme lancé");
+        let (mut last_cable, mut last_found) = (None, None);
+        // Imprimante en service, et recherches sans réponse depuis.
+        let (mut current, mut missed): (Option<Ipv4Addr>, u32) = (None, 0);
+        // Gardé ouvert d'un tour à l'autre : un appel de l'imprimante n'est jamais perdu.
+        let mut socket: Option<UdpSocket> = None;
+        let mut cleaned = false;
         loop {
             usb_step(&mut seen);
             let cable = direct_cable();
+            if last_cable != Some(cable) {
+                journal(&format!("câble direct : {cable:?}"));
+                last_cable = Some(cable);
+            }
             // Attendre un peu : une box met parfois quelques secondes à répondre.
             alone = if cable.is_some() { alone + 1 } else { 0 };
-            let socket = match cable {
+            match cable {
+                Some((_, true)) => {
+                    if socket.is_none() {
+                        socket = UdpSocket::bind((PC_IP, 67)).ok();
+                    }
+                }
                 Some((index, false)) => {
+                    socket = None;
                     if alone % 4 == 0 {
                         add_address(index);
                     }
-                    None
                 }
-                Some((_, true)) => UdpSocket::bind((PC_IP, 67)).ok(),
-                _ => None,
-            };
-            let Some(socket) = socket else {
-                std::thread::sleep(Duration::from_secs(5));
+                None => socket = None,
+            }
+            if !matches!(cable, Some((_, true))) {
+                current = None;
+                // Être prêt dès que le câble est rétabli.
+                for _ in 0..20 {
+                    std::thread::sleep(Duration::from_millis(250));
+                    if matches!(direct_cable(), Some((_, true))) {
+                        break;
+                    }
+                }
+                continue;
+            }
+            match search() {
+                Some((model, ip)) => {
+                    missed = 0;
+                    if last_found != Some(ip) {
+                        journal(&format!("{model} trouvée à l'adresse {ip}"));
+                        last_found = Some(ip);
+                    }
+                    current = use_printer(&model, ip).then_some(ip);
+                    if current.is_some() && !cleaned {
+                        cleaned = true;
+                        clean_ports();
+                    }
+                }
+                None => {
+                    missed += 1;
+                    if missed >= 3 {
+                        (current, last_found) = (None, None);
+                    }
+                }
+            }
+            let Some(listen) = &socket else {
+                std::thread::sleep(Duration::from_secs(1));
                 continue;
             };
-            to_add.retain(|ip| !add_network_printer(*ip));
-            let _ = socket.set_broadcast(true);
-            let _ = socket.set_read_timeout(Some(Duration::from_secs(5)));
+            let _ = listen.set_broadcast(true);
+            let _ = listen.set_read_timeout(Some(Duration::from_millis(500)));
+            let until = Instant::now() + if current.is_some() { Duration::from_secs(5) } else { Duration::from_secs(1) };
             let mut buf = [0u8; 1500];
-            while let Ok((n, _)) = socket.recv_from(&mut buf) {
+            while Instant::now() < until {
+                let Ok((n, _)) = listen.recv_from(&mut buf) else { continue };
+                // En service à son adresse de secours : ne pas l'en faire changer en pleine vente.
+                if current.is_some_and(|ip| ip.is_link_local()) {
+                    continue;
+                }
                 let Some((mac, kind)) = parse_dhcp(&buf[..n]) else { continue };
                 let answer = match kind {
                     1 => 2,
@@ -520,13 +645,8 @@ mod imp {
                 if new {
                     save(&file, &leases);
                 }
-                let _ = socket.send_to(&dhcp_reply(&buf[..n], ip, answer), (Ipv4Addr::BROADCAST, 68));
-                if answer == 5 {
-                    if !to_add.contains(&ip) {
-                        to_add.push(ip);
-                    }
-                    break;
-                }
+                let _ = listen.send_to(&dhcp_reply(&buf[..n], ip, answer), (Ipv4Addr::BROADCAST, 68));
+                journal(&format!("adresse {ip} (réponse {answer})"));
             }
         }
     }
@@ -535,9 +655,10 @@ mod imp {
     pub fn report() -> String {
         let (usb, ports) = usb_printers();
         format!(
-            "Programme des imprimantes : {}\nUSB : {usb:?} (ports occupés : {ports:?})\nCâble Ethernet direct : {:?}\nAdresses : {}\nWindows : {:?}",
+            "Programme des imprimantes : {}\nUSB : {usb:?} (ports occupés : {ports:?})\nCâble Ethernet direct : {:?}\nImprimante Ethernet : {:?}\nAdresses : {}\nWindows : {:?}",
             if is_ready() { "installé" } else { "non installé" },
             direct_cable(),
+            search(),
             std::fs::read_to_string(dir().join("adresses.txt")).unwrap_or_default().trim(),
             queues()
         )
@@ -584,17 +705,17 @@ mod tests {
     fn usb_plugged_moved_and_epson_driver() {
         let n = "EPSON TM-T20III Receipt";
         let on = |p: &str| vec![p.to_string()];
-        assert_eq!(usb_action(&[], "TM-T20III", "USB001", &on("USB001")), UsbAction::Create(n.into()));
-        assert_eq!(usb_action(&[q(n, "USB001")], "TM-T20III", "USB001", &on("USB001")), UsbAction::Nothing);
+        assert_eq!(usb_action(&[], "TM-T20III", "USB001", &on("USB001")), Action::Create(n.into()));
+        assert_eq!(usb_action(&[q(n, "USB001")], "TM-T20III", "USB001", &on("USB001")), Action::Nothing);
         // Rebranchée sur une autre prise : même imprimante, nouveau port.
-        assert_eq!(usb_action(&[q(n, "USB001")], "TM-T20III", "USB002", &on("USB002")), UsbAction::Move(n.into()));
+        assert_eq!(usb_action(&[q(n, "USB001")], "TM-T20III", "USB002", &on("USB002")), Action::Move(n.into()));
         // Deux imprimantes du même modèle branchées ensemble.
         let both = vec!["USB001".to_string(), "USB002".to_string()];
-        assert_eq!(usb_action(&[q(n, "USB001")], "TM-T20III", "USB002", &both), UsbAction::Create(format!("{n} 2")));
+        assert_eq!(usb_action(&[q(n, "USB001")], "TM-T20III", "USB002", &both), Action::Create(format!("{n} 2")));
         // Pilote Epson déjà installé (port TMUSB001) : ne rien changer.
-        assert_eq!(usb_action(&[q(n, "TMUSB001")], "TM-T20III", "USB001", &on("USB001")), UsbAction::Nothing);
+        assert_eq!(usb_action(&[q(n, "TMUSB001")], "TM-T20III", "USB001", &on("USB001")), Action::Nothing);
         // L'imprimante Ethernet du même modèle n'est pas prise pour l'USB.
-        assert_eq!(usb_action(&[q("EPSON TM-T20III Receipt Ethernet", "IP_192.168.192.168")], "TM-T20III", "USB001", &on("USB001")), UsbAction::Create(n.into()));
+        assert_eq!(usb_action(&[q("EPSON TM-T20III Receipt Ethernet", "IP_192.168.192.168")], "TM-T20III", "USB001", &on("USB001")), Action::Create(n.into()));
     }
 
     #[test]
@@ -628,6 +749,33 @@ mod tests {
         cut.truncate(243);
         cut[240..243].copy_from_slice(&[12, 200, 0]);
         assert_eq!(parse_dhcp(&cut), None);
+    }
+
+    #[test]
+    fn printer_search_answer() {
+        // Vraie réponse d'une TM-T20II.
+        let mut r = b"EPSONq\x03\0\0\0\0\0\0\x85\0\x05\x63\x02\x01TM-T20II".to_vec();
+        r.resize(147, 0);
+        assert_eq!(parse_search(&r).as_deref(), Some("TM-T20II"));
+        assert_eq!(parse_search(SEARCH), None);
+        assert_eq!(parse_search(b"EPSONq"), None);
+        assert!(is_printer_ip(Ipv4Addr::new(169, 254, 4, 16)) && is_printer_ip(Ipv4Addr::new(192, 168, 192, 168)));
+        assert!(!is_printer_ip(PC_IP) && !is_printer_ip(PC_IP_BACKUP) && !is_printer_ip(Ipv4Addr::new(192, 168, 1, 50)));
+    }
+
+    #[test]
+    fn network_printer_follows_its_address() {
+        let n = "EPSON TM-T20II Receipt Ethernet";
+        let (normal, backup) = (Ipv4Addr::new(192, 168, 192, 168), Ipv4Addr::new(169, 254, 4, 16));
+        assert_eq!(net_action(&[], "TM-T20II", normal), Action::Create(n.into()));
+        assert_eq!(net_action(&[q(n, "IP_192.168.192.168")], "TM-T20II", normal), Action::Nothing);
+        assert_eq!(net_action(&[q(n, "IP_192.168.192.168")], "TM-T20II", backup), Action::Move(n.into()));
+        assert_eq!(net_action(&[q(n, "IP_169.254.4.16")], "TM-T20II", normal), Action::Move(n.into()));
+        // Renommée par l'utilisateur : suivie quand même.
+        assert_eq!(net_action(&[q("Caisse", "IP_192.168.192.168")], "TM-T20II", backup), Action::Move("Caisse".into()));
+        // Autre modèle, USB, ou imprimante d'un réseau avec box : jamais modifiés.
+        let others = [q("EPSON TM-T20III Receipt Ethernet", "IP_192.168.192.168"), q("EPSON TM-T20II Receipt", "USB001"), q("Bureau", "IP_192.168.1.50")];
+        assert_eq!(net_action(&others, "TM-T20II", backup), Action::Create(n.into()));
     }
 
     #[test]

@@ -17,7 +17,8 @@ try {
     for ($i = 0; $i -lt 20 -and (Get-Process ImprimantesTicketTwirling -ErrorAction SilentlyContinue); $i++) { Start-Sleep -Milliseconds 500 }
     Remove-NetFirewallRule -Name $regle -ErrorAction SilentlyContinue
     if ($Retirer) {
-        Remove-Item $exe, (Join-Path $dossier 'version.txt'), (Join-Path $dossier 'adresses.txt'), $journal -Force -ErrorAction SilentlyContinue
+        Get-NetIPAddress -IPAddress 192.168.192.10, 169.254.192.10 -ErrorAction SilentlyContinue | Remove-NetIPAddress -Confirm:$false -ErrorAction SilentlyContinue
+        Remove-Item $exe, (Join-Path $dossier 'version.txt'), (Join-Path $dossier 'adresses.txt'), (Join-Path $dossier 'journal.txt'), $journal -Force -ErrorAction SilentlyContinue
         exit 0
     }
     Copy-Item -LiteralPath $Programme -Destination $exe -Force
@@ -29,7 +30,9 @@ try {
     New-NetFirewallRule -Name $regle -DisplayName $tache -Direction Inbound -Protocol UDP -LocalPort 67 -Program $exe -Profile Any -Action Allow | Out-Null
     $action = New-ScheduledTaskAction -Execute $exe -Argument '--service-imprimantes'
     $compte = New-ScheduledTaskPrincipal -UserId 'S-1-5-18' -LogonType ServiceAccount -RunLevel Highest
-    $options = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 100 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
+    # Priorité 4 = normale. Par défaut (7), Windows fait passer le disque après tout le reste :
+    # au démarrage d'un PC lent, le programme mettait plusieurs minutes à répondre.
+    $options = New-ScheduledTaskSettingsSet -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 100 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew
     Register-ScheduledTask -TaskName $tache -Action $action -Trigger (New-ScheduledTaskTrigger -AtStartup) -Principal $compte -Settings $options -Force | Out-Null
     Start-ScheduledTask -TaskName $tache
     Set-Content -LiteralPath (Join-Path $dossier 'version.txt') -Value $Version -Encoding ASCII

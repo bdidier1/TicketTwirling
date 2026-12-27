@@ -1,6 +1,6 @@
 [package]
 name = "ticket-twirling"
-version = "1.0.2"
+version = "1.0.3"
 edition = "2021"
 description = "Serveur du point de vente Twirling Club Belfortain (API + interface + impression)"
 publish = false

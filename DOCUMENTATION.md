@@ -58,7 +58,7 @@ Explication **courte et simple** de chaque fonctionnalité : ce que ça fait, co
 
 - **Configuration automatique** (imprimantes EPSON TM) : l'installateur ajoute un petit programme qui démarre avec Windows (`backend/src/imprimantes.rs`).
   - En **USB** : l'imprimante est ajoutée à Windows ; changée de prise USB, elle garde son nom.
-  - En **Ethernet direct** (câble entre l'imprimante et le PC) : il lui donne toujours la même adresse (192.168.192.168 et suivantes), sans box ni Internet. Si le câble mène à une box, il ne fait rien.
+  - En **Ethernet direct** (câble entre l'imprimante et le PC) : il lui donne une adresse (192.168.192.168 et suivantes), sans box ni Internet, puis la cherche sur le câble et dirige Windows vers elle. Une imprimante allumée avant le PC se choisit parfois une adresse de secours (169.254.x.x) : elle est retrouvée et utilisée telle quelle. En cas de souci : `journal.txt` dans `C:\Program Files\TicketTwirling Imprimantes`. Si le câble mène à une box, il ne fait rien.
   - Dépannage : `TicketTwirling.exe --etat-imprimantes`.
 
 - **Quoi** : un menu déroulant montre les **vraies imprimantes branchées** au PC.
