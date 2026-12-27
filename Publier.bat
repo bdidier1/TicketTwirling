@@ -51,6 +51,8 @@ set "NOTES="
 set /p "NOTES=Nouveautes (une phrase, affichee sur les PC avant la mise a jour) : "
 if "%NOTES%"=="" set "NOTES=Ameliorations et corrections."
 
+:: L'exe publie est public : il ne contient pas l'adresse secrete du salon Discord.
+set "TT_SANS_DISCORD=1"
 call "%~dp0Construire.bat" nopause
 if errorlevel 1 goto :fatal
 

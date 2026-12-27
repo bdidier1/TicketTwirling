@@ -108,6 +108,12 @@ fn main() {
 /// Salon Discord des notifications : lu dans `discord-webhook.txt` (ignoré par
 /// git, jamais publié). Sans ce fichier, l'exe n'envoie aucune notification.
 fn discord_webhook() {
+    // Versions publiées sur GitHub (Publier.bat) : l'exe est public, l'adresse
+    // secrète du salon n'y est jamais mise.
+    println!("cargo:rerun-if-env-changed=TT_SANS_DISCORD");
+    if std::env::var_os("TT_SANS_DISCORD").is_some() {
+        return;
+    }
     let manifest = PathBuf::from(std::env::var("CARGO_MANIFEST_DIR").unwrap());
     let file = manifest.join("..").join("discord-webhook.txt");
     println!("cargo:rerun-if-changed={}", file.display());

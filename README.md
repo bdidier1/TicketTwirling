@@ -36,7 +36,7 @@ Chaque PC doit être activé. Sans licence, l'installateur et l'application affi
 
 **Créer une clé** (réservé à l'auteur) : double-cliquez sur `Generer-Licence.bat`, saisissez le code PC reçu et le nom du club. Pour une **clé universelle**, tapez `*` à la place du code PC et choisissez une date limite : elle active n'importe quel PC jusqu'à cette date incluse (les PC activés continuent ensuite de fonctionner, mais elle n'en active plus de nouveaux). La clé est copiée dans le presse-papiers et notée dans `licences-emises.txt`. Ce script a besoin de `licence-cle-privee.txt` : ce fichier n'est jamais publié (ignoré par git) et doit être sauvegardé à l'abri, car sans lui aucune nouvelle clé ne peut être créée.
 
-**Notifications Discord** : à chaque installation, mise à jour, activation ou ouverture sans licence, un message est envoyé dans un salon Discord avec le nom de la licence, le code PC, le nom du PC, l'utilisateur Windows et la version de Windows (ces informations sont annoncées à l'écran). L'adresse du salon est lue à la compilation dans `discord-webhook.txt` (ignoré par git) ; sans ce fichier, aucune notification n'est envoyée.
+**Notifications Discord** : à chaque installation, mise à jour, activation ou ouverture sans licence, un message est envoyé dans un salon Discord avec le nom de la licence, le code PC, le nom du PC, l'utilisateur Windows et la version de Windows (ces informations sont annoncées à l'écran). L'adresse du salon est lue à la compilation dans `discord-webhook.txt` (ignoré par git) ; sans ce fichier, aucune notification n'est envoyée. Les versions publiées sur GitHub avec `Publier.bat` n'envoient rien : l'adresse du salon n'y est pas incluse.
 
 ### Sans installation (copie simple)
 
